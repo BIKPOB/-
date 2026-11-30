@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import '../core/models.dart';
@@ -64,6 +65,18 @@ class PublicCatalog {
     'barry-far/Shadowsocks':
       'https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt',
   };
+  /// Texts above this size are parsed in a short-lived isolate: a full refresh
+  /// parses hundreds of kilobytes per source, which used to run on the UI isolate.
+  static const isolateThreshold = 64 * 1024;
+  /// Same result as [parse]. Errors, including FormatException, propagate unchanged.
+  static Future<PublicCatalogResult> parseAsync(String text, {bool bundled = false, String sourceName = source}) {
+    if (text.length < isolateThreshold) {
+      try { return Future.value(parse(text, bundled: bundled, sourceName: sourceName)); }
+      catch (error, stack) { return Future.error(error, stack); }
+    }
+    return Isolate.run(() => parse(text, bundled: bundled, sourceName: sourceName));
+  }
+
   static PublicCatalogResult parse(String text, {bool bundled = false, String sourceName = source}) {
     if (utf8.encode(text).length > maxBytes) throw const FormatException('Каталог слишком большой');
     text = text.trim();
@@ -146,22 +159,29 @@ class PublicCatalog {
   Future<PublicCatalogResult> local() async {
     if (_recent != null) return _recent!;
     final result = <VpnServer>[];
-    for (final name in [recoverySource, 'igareck RU Mobile-150', 'igareck RU VLESS', 'igareck RU Shadowsocks',
+    // Sources are read and parsed concurrently, then appended in the original
+    // order so that diverse() interleaves them exactly as before.
+    final snapshotParts = await Future.wait([recoverySource, 'igareck RU Mobile-150', 'igareck RU VLESS', 'igareck RU Shadowsocks',
       '0xRadikal/Free-v2ray-Configs verified', source, 'NiREvil/vless',
-      ...additionalSources.keys]) {
+      ...additionalSources.keys].map((name) async {
       try {
         final snapshots = Platform.isWindows ? await WindowsCatalogCache.read(name)
           : await _cache.invokeListMethod<dynamic>('read', {'source': name}) ?? [];
         for (final snapshot in snapshots) {
-          try { result.addAll(parse(snapshot['text'] as String, sourceName: name).servers); break; }
-          catch (_) { }
+          try { return (await parseAsync(snapshot['text'] as String, sourceName: name)).servers; }
+          catch (_) { /* Try the next saved snapshot. */ }
         }
-      } catch (_) { }
-    }
-    for (final asset in [recoveryAsset, 'assets/public-proxies.txt', 'assets/public-wireguard.txt']) {
-      try { result.addAll(parse(await rootBundle.loadString(asset), bundled: true, sourceName: asset == recoveryAsset ? recoverySource : asset).servers); }
-      catch (_) { }
-    }
+      } catch (_) { /* Native cache is optional on other platforms. */ }
+      return <VpnServer>[];
+    }));
+    for (final part in snapshotParts) { result.addAll(part); }
+    final assetParts = await Future.wait([recoveryAsset, 'assets/public-proxies.txt', 'assets/public-wireguard.txt'].map((asset) async {
+      try {
+        return (await parseAsync(await rootBundle.loadString(asset), bundled: true,
+          sourceName: asset == recoveryAsset ? recoverySource : asset)).servers;
+      } catch (_) { return <VpnServer>[]; }
+    }));
+    for (final part in assetParts) { result.addAll(part); }
     return PublicCatalogResult(diverse(result), true, 0, status: 'Локальные снимки и встроенная база; без ожидания загрузки');
   }
   Future<PublicCatalogResult> _refresh() async {
@@ -189,10 +209,12 @@ class PublicCatalog {
     {
 
       try {
-          final downloaded = await CatalogDownload.load(url,
-            (text) { parse(text, sourceName: name); }, maxBytes: maxBytes);
+          // Each mirror is parsed once, off the UI isolate; the winner's result is reused.
+          final parsedByText = <String, PublicCatalogResult>{};
+          final downloaded = await CatalogDownload.load(url, (_) { }, maxBytes: maxBytes,
+            validateAsync: (text) async { parsedByText[text] = await parseAsync(text, sourceName: name); });
           final text = downloaded.text;
-          final parsed = parse(text, sourceName: name);
+          final parsed = parsedByText[text] ?? await parseAsync(text, sourceName: name);
           try {
             if (Platform.isWindows) { await WindowsCatalogCache.save(name, text); }
             else { await _cache.invokeMethod<void>('save', {'source': name, 'text': text}); }
@@ -211,7 +233,7 @@ class PublicCatalog {
       for (final snapshot in snapshots) {
         try {
           final text = snapshot['text'] as String;
-          final parsed = parse(text, sourceName: name);
+          final parsed = await parseAsync(text, sourceName: name);
           final updated = DateTime.fromMillisecondsSinceEpoch((snapshot['updated'] as num).toInt()).toLocal();
           return PublicCatalogResult(parsed.servers, false, parsed.skipped,
             status: '$name: сохранённое обновление ${updated.toString().substring(0, 16)} · обновить не удалось: $failure');
@@ -220,7 +242,7 @@ class PublicCatalog {
     } catch (_) { /* Native cache is optional on other platforms. */ }
     if (asset == null) return PublicCatalogResult([], false, 0, status: '$name: $failure; сохранённой базы нет');
     try {
-      final parsed = parse(await rootBundle.loadString(asset), bundled: true, sourceName: name);
+      final parsed = await parseAsync(await rootBundle.loadString(asset), bundled: true, sourceName: name);
       return PublicCatalogResult(parsed.servers, true, parsed.skipped, status: '$name: резервная база $date');
     } catch (_) {
       return PublicCatalogResult([], true, 0, status: '$name: нет совместимых конфигураций');

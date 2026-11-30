@@ -20,8 +20,11 @@ class CatalogDownload {
     return candidates;
   }
 
+  /// [validateAsync] is an optional second check that may take time (for example
+  /// parsing off the UI isolate). A mirror only wins after both checks pass.
   static Future<({String text, String address})> firstValid(List<String> addresses,
-      void Function(String) validate, {required Future<String> Function(String) fetch}) {
+      void Function(String) validate, {required Future<String> Function(String) fetch,
+      Future<void> Function(String)? validateAsync}) {
     final result = Completer<({String text, String address})>();
     var pending = addresses.length;
     if (pending == 0) return Future.error(const HttpException('Нет адресов источника'));
@@ -31,6 +34,10 @@ class CatalogDownload {
           final text = await fetch(address);
           if (result.isCompleted) return;
           validate(text);
+          if (validateAsync != null) {
+            await validateAsync(text);
+            if (result.isCompleted) return;
+          }
           result.complete((text: text, address: address));
         } catch (error, stack) {
           if (--pending == 0 && !result.isCompleted) result.completeError(error, stack);
@@ -41,10 +48,11 @@ class CatalogDownload {
   }
 
   static Future<({String text, String address})> load(String original,
-      void Function(String) validate, {required int maxBytes}) async {
+      void Function(String) validate, {required int maxBytes,
+      Future<void> Function(String)? validateAsync}) async {
     final clients = <HttpClient>[];
     try {
-      return await firstValid(addresses(original), validate, fetch: (address) async {
+      return await firstValid(addresses(original), validate, validateAsync: validateAsync, fetch: (address) async {
         final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
         clients.add(client);
         try {

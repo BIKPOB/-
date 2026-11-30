@@ -55,7 +55,7 @@ object NetworkSnapshot {
 
         }
         return mapOf(
-            "historyKey" to NetworkIdentity.read(context, caps, mobile),
+            "historyKey" to NetworkIdentity.read(context, caps, mobile, network),
             "vpnPresent" to vpnPresent, "ownVpn" to ownVpn, "foreignVpn" to foreignVpn,
             "extended" to extended,
             "phoneGranted" to (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED),
