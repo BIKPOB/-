@@ -845,7 +845,7 @@ class VpnViewModel extends ChangeNotifier {
       }
       // Wide funnel: cheap TCP probes narrow a larger, endpoint-deduplicated slice
       // before the expensive Xray stage, which only ever sees the survivors.
-      final searchClock = Stopwatch()..start();
+      final funnelClock = Stopwatch()..start();
       searchTrace.clear();
       final widePrefilter = engine is CandidateHost && !_searchRecovery;
       int capFor(String protocol) => protocol == 'wireguard' ? 8 : 24;
@@ -878,7 +878,7 @@ class VpnViewModel extends ChangeNotifier {
         wideByProtocol[protocol] = picked;
         candidates.addAll(picked);
       }
-      searchTrace.add('Пул → выборка', input: pool.length, output: candidates.length, elapsed: searchClock.elapsed);
+      searchTrace.add('Пул → выборка', input: pool.length, output: candidates.length, elapsed: funnelClock.elapsed);
       autoStatus = 'Сеть: ${context.label} · оценка ${candidates.length} адресов · опыт: ${_selector.samples}'; _notify();
       final cacheFresh = _backgroundMeasuredAt != null && _backgroundContext?.sameConnection(context) == true &&
         DateTime.now().difference(_backgroundMeasuredAt!) < const Duration(minutes: 3);

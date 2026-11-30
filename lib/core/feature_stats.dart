@@ -65,7 +65,7 @@ class FeatureStats {
     return kinds.isNotEmpty && kinds.every((k) => k == 'TimeoutException') ? .5 : 1.0;
   }
 
-  static bool _volatile(String feature) =
+  static bool _volatile(String feature) =>
       feature.startsWith('net24:') || feature.startsWith('dom:') || feature.startsWith('src:');
 
   static double _weight(String feature) {
