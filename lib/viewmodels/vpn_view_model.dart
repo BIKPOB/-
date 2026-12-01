@@ -1,6 +1,11 @@
 import '../core/presentation_state.dart';
 import '../core/handover_policy.dart';
 import '../core/search_rotation.dart';
+import '../core/search_trace.dart';
+import '../core/dpi_probe.dart';
+import '../core/feature_stats.dart';
+import '../core/resolve_cache.dart';
+import '../core/endpoint_limiter.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -35,8 +40,8 @@ class VpnViewModel extends ChangeNotifier {
   VpnViewModel(this.engine, this.store, this.monitor, {
     Future<PublicCatalogResult> Function()? catalogLoader, NetworkAccessMonitor? accessMonitor, NetworkAnalyzer? networkAnalyzer, BaselineMonitor? baselineMonitor,
     CandidateLab Function(CandidateHost)? healthLabFactory, CandidateLab Function(ReserveCandidateHost)? reserveLabFactory, DateTime Function()? reserveClock,
-    Future<String> Function()? networkReader, ServerMonitor? autoMonitor, ServerMonitor? backgroundMonitor,
-  }) : _accessMonitor=accessMonitor??NetworkAccessMonitor(), _healthLabFactory=healthLabFactory, _baselineMonitor=baselineMonitor??BaselineMonitor(), _networkAnalyzer=networkAnalyzer??NetworkAnalyzer(), _reserveLabFactory=reserveLabFactory, _reserveNow=reserveClock??DateTime.now,
+    Future<String> Function()? networkReader, ServerMonitor? autoMonitor, ServerMonitor? backgroundMonitor, DpiProbe? dpiProbe,
+  }) : _dpiProbe=dpiProbe??DpiProbe(), _accessMonitor=accessMonitor??NetworkAccessMonitor(), _healthLabFactory=healthLabFactory, _baselineMonitor=baselineMonitor??BaselineMonitor(), _networkAnalyzer=networkAnalyzer??NetworkAnalyzer(), _reserveLabFactory=reserveLabFactory, _reserveNow=reserveClock??DateTime.now,
        _catalogLoader = catalogLoader ?? PublicCatalog.shared.load,
        _autoRefreshCatalog = catalogLoader == null,
        _quickCatalogLoader = catalogLoader ?? PublicCatalog.shared.local,
@@ -153,6 +158,12 @@ class VpnViewModel extends ChangeNotifier {
     return parts.join('\n');
   }
   final ServerMonitor _autoMonitor;
+  /// Funnel diagnostics of the latest search round (stage in/out counts and ms).
+  final SearchTrace searchTrace = SearchTrace();
+  /// host:port endpoints that refused TCP on the current network. Only a
+  /// 10-minute ordering hint (never a veto) and never written to the journal.
+  final Map<String, DateTime> _endpointDown = {};
+  String? _endpointDownNetwork;
   final ServerMonitor _backgroundMonitor;
   final Map<String, HealthResult> _backgroundHealth = {};
   DateTime? _backgroundMeasuredAt;
@@ -210,15 +221,74 @@ class VpnViewModel extends ChangeNotifier {
       return result;
     } catch (_) { return null; }
   }
+  final DpiProbe _dpiProbe;
+  DpiSnapshot? _dpi;
+  Future<DpiSnapshot?>? _dpiPending;
+  /// Verdict for this exact network (in memory, or restored from the saved lab data).
+  DpiSnapshot? _knownDpi(NetworkContext context) {
+    final now = DateTime.now();
+    if (_dpi?.fresh(context, now) == true) return _dpi;
+    final stored = (_labStorage['dpi'] as Map?)?[context.environmentKey];
+    if (stored is Map) {
+      try {
+        final parsed = DpiSnapshot.fromJson(Map<String, dynamic>.from(stored));
+        if (parsed.fresh(context, now)) return _dpi = parsed;
+      } catch (_) { /* Ignore a damaged saved verdict and measure again. */ }
+    }
+    return null;
+  }
+  /// Never throws; null means no usable verdict. Concurrent callers share one probe.
+  Future<DpiSnapshot?> _checkDpi(NetworkContext context, {bool quick = false}) {
+    if (context.vpnPresent || context.ambiguous || context.type == 'offline') return Future.value(null);
+    final known = _knownDpi(context);
+    if (known != null) return Future.value(known);
+    return _dpiPending ??= (() async {
+      try {
+        final result = await _dpiProbe.run(context,
+            timeout: quick ? const Duration(milliseconds: 1500) : const Duration(seconds: 3));
+        final current = await _network();
+        if (_disposed || !result.fresh(current, DateTime.now())) return null;
+        _dpi = result;
+        final all = Map<String, dynamic>.from((_labStorage['dpi'] as Map?) ?? {});
+        all.remove(context.environmentKey);
+        all[context.environmentKey] = result.toJson();
+        while (all.length > 20) { all.remove(all.keys.first); }
+        _labStorage['dpi'] = all;
+        await _saveLab();
+        _notify();
+        return result;
+      } catch (_) { return null; }
+    })().whenComplete(() { _dpiPending = null; });
+  }
   CandidateLab? _candidateLab;
   NetworkAnalysis? networkAnalysis;
   bool analyzingNetwork = false;
   String analysisStatus = 'Автоанализ сети: ожидание прямого маршрута';
   Map<String,dynamic> _labStorage = {};
+  FeatureStats? _featureStats;
+  /// Per-network property statistics (SNI, port, security, /24 ...), kept in the lab storage.
+  FeatureStats get _features => _featureStats ??= FeatureStats(_labStorage['features']);
+  final ResolveCache _resolveCache = ResolveCache();
+  Timer? _labSaveTimer;
+  void _saveLabSoon() {
+    _labSaveTimer?.cancel();
+    _labSaveTimer = Timer(const Duration(seconds: 2), () { if (!_disposed) unawaited(_saveLab()); });
+  }
+  /// Only HTTPS-level outcomes teach the property statistics: a TCP refusal or an
+  /// uncertain network says little about SNI, security or transport.
+  void _recordFeatures(VpnServer server, NetworkContext context, String outcome, {double evidence = 1.0}) {
+    final success = outcome == 'proxy_verified' || outcome == 'verified' || outcome == 'usable';
+    final failure = outcome == 'proxy_unconfirmed' || outcome == 'unconfirmed' || outcome == 'slow_or_unstable';
+    if ((!success && !failure) || context.type == 'offline') return;
+    _features.record(context.environmentKey, server, success, DateTime.now(), weight: success ? 1.0 : evidence);
+    _labStorage['features'] = _features.toJson();
+    _saveLabSoon();
+  }
   Future<void>? _analysisPending;
   SelectionPolicy _policy = const SelectionPolicy();
   String get networkAnalysisReport => [
     if (networkAccess?.fresh(networkContext, DateTime.now()) == true) networkAccess!.report,
+    if (_dpi?.fresh(networkContext, DateTime.now()) == true) _dpi!.report,
     networkAnalysis?.fresh(networkContext,DateTime.now())==true ? networkAnalysis!.report : analysisStatus,
   ].join('\n\n');
   Future<void> _saveLab() async {
@@ -227,6 +297,7 @@ class VpnViewModel extends ChangeNotifier {
   Future<void> analyzeNetwork({bool force=false}) async {
     if(engine is! CandidateHost || _nativeNeedsStop || _disposed || autoSelecting || busy || (!_foreground && !Platform.isWindows)) return;
     final context=await _network();networkContext=context;
+    unawaited(_checkDpi(context)); // ready before the first search, no extra wait there
     await _checkAccess(context);
     if (!_disposed && !autoSelecting && !_nativeNeedsStop) await _analyzeNetwork(context,force:force);
   }
@@ -356,7 +427,7 @@ class VpnViewModel extends ChangeNotifier {
     await store.saveSelector(_selector.encode()); _notify();
   }
   Future<void> _remember(VpnServer server, NetworkContext context, int? latency,
-      String outcome, {int? speed, double? reward}) async {
+      String outcome, {int? speed, double? reward, double evidence = 1.0}) async {
     // Genuine HTTPS confirmation is useful even without a speed download.
     // Never turn an interrupted/failed preflight into a negative training label.
     final proved = outcome == 'verified' || outcome == 'usable';
@@ -371,6 +442,7 @@ class VpnViewModel extends ChangeNotifier {
         (outcome == 'unconfirmed' || outcome == 'slow_or_unstable')
         ? 'recovery_unconfirmed'
         : _searchAccess?.learningOutcome(outcome, context, DateTime.now()) ?? outcome;
+    _recordFeatures(server, context, recorded, evidence: evidence);
     if (_searchRecovery && proved) {
       final history = RecoveryHistory(_labStorage['recoveryHistory']);
       history.remember(server,context,DateTime.now());
@@ -391,7 +463,7 @@ class VpnViewModel extends ChangeNotifier {
   }
   Future<void> cancelAutoSelection({String reason = 'Подбор остановлен пользователем'}) async {
     _cancelReserve();
-    _autoEpoch++; _autoMonitor.cancel(); _networkAnalyzer.cancel(); _cancelAccess();
+    _autoEpoch++; _autoMonitor.cancel(); _networkAnalyzer.cancel(); _cancelAccess(); _dpiProbe.cancel();
     try { await _candidateLab?.cancel().timeout(const Duration(seconds: 3)); }
     catch (_) { /* Epoch already invalidated; never lock the Stop button. */ }
     autoStatus = reason; _notify();
@@ -516,7 +588,7 @@ class VpnViewModel extends ChangeNotifier {
           try {
             await work.timeout(_searchDeadline!.difference(DateTime.now()));
           } on TimeoutException {
-            _autoEpoch++; _networkAnalyzer.cancel(); _cancelAccess(); _autoMonitor.cancel();
+            _autoEpoch++; _networkAnalyzer.cancel(); _cancelAccess(); _autoMonitor.cancel(); _dpiProbe.cancel();
             _roundCanContinue = false;
             _connectTimeout?.cancel(); _connectTimeout = null;
             _quickDraining = true;
@@ -645,6 +717,7 @@ class VpnViewModel extends ChangeNotifier {
         return;
       }
       if (engine is CandidateHost) {
+        final dpiFuture = _checkDpi(context, quick: _quickAutoSearch); // runs alongside the access check
         if (_searchAccess?.fresh(context, DateTime.now()) != true) {
           autoStatus = 'Уточнение доступности сети перед подбором'; _notify();
           _searchAccess = await _checkAccess(context, selection:true);
@@ -658,6 +731,9 @@ class VpnViewModel extends ChangeNotifier {
           return;
         }
         autoAttemptReports.add(_searchAccess?.report ?? 'Проверка доступности сети не завершена; ограничения не предполагаются.');
+        final dpi = await dpiFuture;
+        if (cancelled()) return;
+        if (dpi != null) autoAttemptReports.add(dpi.report);
       }
       _searchRecovery = _searchRecovery ||
           (_searchAccess?.fresh(context,DateTime.now()) == true &&
@@ -693,13 +769,38 @@ class VpnViewModel extends ChangeNotifier {
       }
       final rankingTime = DateTime.now();
       final recoveryHistory = RecoveryHistory(_labStorage['recoveryHistory']);
-      int priority(VpnServer server) {
+      int priorityRaw(VpnServer server) {
         if (_searchRecovery && recoveryHistory.worked(server,context,rankingTime)) return 1;
         if (_healthContext?.sameConnection(context) == true && serverHealth(server)?.protocolVerified == true) return 1;
         final speed = _selector.recentSpeed(server, context, now:rankingTime);
         if (!_searchRecovery && _requiresSpeed && speed > 0 && speed < targetBytesPerSecond) return -1;
         return _selector.recentPriority(server, context, now:rankingTime);
       }
+      // Inside one round these values are constant per server. Computing them per
+      // sort comparison hashed the profile and scanned the journal thousands of times.
+      final priorityCache = <String, int>{};
+      final experienceCache = <String, double>{};
+      final speedCache = <String, int>{};
+      final sourceCache = <String, double>{};
+      final modelCache = <String, double>{};
+      final featureCache = <String, int>{};
+      final favourReality = _dpi?.fresh(context, rankingTime) == true && _dpi!.verdict == DpiVerdict.detected;
+      void clearRankCaches() {
+        priorityCache.clear(); experienceCache.clear(); speedCache.clear();
+        sourceCache.clear(); modelCache.clear(); featureCache.clear();
+      }
+      // Learned property score in 2% steps, so near-equal scores fall through to later tie-breakers.
+      int featureBucket(VpnServer s) => featureCache.putIfAbsent(s.id,
+          () => (_features.score(context.environmentKey, s, rankingTime, favourReality: favourReality) * 50).round());
+      int priority(VpnServer s) => priorityCache.putIfAbsent(s.id, () => priorityRaw(s));
+      double experienceOf(VpnServer s) => experienceCache.putIfAbsent(s.id,
+          () => _selector.experienceScore(s, context, now:rankingTime));
+      int speedOf(VpnServer s) => speedCache.putIfAbsent(s.id,
+          () => _selector.recentSpeed(s, context, now:rankingTime));
+      double sourceScore(VpnServer s) => sourceCache.putIfAbsent(s.id,
+          () => _selector.sourceReliability.estimate(s, context, now:rankingTime).optimistic);
+      double modelScore(VpnServer s, int? rtt) => modelCache.putIfAbsent('${s.id}|${rtt ?? -1}',
+          () => _selector.score(s, network, rtt, context: context));
       int rank(VpnServer a, VpnServer b, Map<String, HealthResult>? latency) {
         final recent = priority(b).compareTo(priority(a));
         if (recent != 0) return recent;
@@ -712,16 +813,17 @@ class VpnViewModel extends ChangeNotifier {
         final reachable = reachability(b).compareTo(reachability(a));
         if (reachable != 0) return reachable;
         if (adaptiveRankingEnabled) {
-          final source = _selector.sourceReliability;
-          final sourceRank = source.estimate(b, context, now:rankingTime).optimistic
-              .compareTo(source.estimate(a, context, now:rankingTime).optimistic);
+          final sourceRank = sourceScore(b).compareTo(sourceScore(a));
           if (sourceRank != 0) return sourceRank;
         }
-        final experience = _selector.experienceScore(b, context, now:rankingTime)
-            .compareTo(_selector.experienceScore(a, context, now:rankingTime));
+        final experience = experienceOf(b).compareTo(experienceOf(a));
         if (experience != 0) return experience;
-        final speed = _selector.recentSpeed(b, context, now:rankingTime).compareTo(_selector.recentSpeed(a, context, now:rankingTime));
+        final speed = speedOf(b).compareTo(speedOf(a));
         if (speed != 0) return speed;
+        if (adaptiveRankingEnabled) {
+          final learned = featureBucket(b).compareTo(featureBucket(a));
+          if (learned != 0) return learned;
+        }
         // TCP timing is a cheap tie-breaker for preflight order only.
         // It is never stored or displayed as authenticated VPN ping.
         if (latency?[a.id]?.state == Reachability.reachable &&
@@ -736,26 +838,47 @@ class VpnViewModel extends ChangeNotifier {
             ? rightHealth.milliseconds : null;
         final leftRtt = leftHealth != null && leftHealth.protocolVerified
             ? leftHealth.milliseconds : null;
-        final score = _selector.score(b, network, rightRtt, context: context)
-          .compareTo(_selector.score(a, network, leftRtt, context: context));
+        final score = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
         if (score != 0) return score;
         // Untested UDP is not known-bad, but avoid spending the first 20s on it.
         return (a.protocol == 'wireguard' ? 1 : 0).compareTo(b.protocol == 'wireguard' ? 1 : 0);
       }
-      // Broader source exploration uses bounded TCP probes, not one ping process per profile.
+      // Wide funnel: cheap TCP probes narrow a larger, endpoint-deduplicated slice
+      // before the expensive Xray stage, which only ever sees the survivors.
+      final funnelClock = Stopwatch()..start();
+      searchTrace.clear();
+      final widePrefilter = engine is CandidateHost && !_searchRecovery;
+      int capFor(String protocol) => protocol == 'wireguard' ? 8 : 24;
+      final downNow = DateTime.now();
+      if (_endpointDownNetwork != context.environmentKey) {
+        _endpointDown.clear(); _endpointDownNetwork = context.environmentKey;
+      }
+      _endpointDown.removeWhere((_, at) => downNow.difference(at) >= const Duration(minutes: 10));
+      bool knownDown(VpnServer s) => _endpointDown.containsKey(EndpointLimiter.endpointKey(s));
       final candidates = <VpnServer>[];
+      final wideByProtocol = <String, List<VpnServer>>{};
       final hosts = <String>{};
+      final limiter = EndpointLimiter();
       for (final protocol in ['wireguard', 'vless', 'shadowsocks']) {
         final group = pool.where((s) => s.protocol == protocol).toList()
           ..sort((a, b) => rank(a, b, null));
-        var count = 0;
+        final wideCap = widePrefilter && protocol != 'wireguard' ? capFor(protocol) * 6 : capFor(protocol);
         final diverse = [for (final tier in [1, 0, -1])
           ...PublicCatalog.diverse(group.where((server) => priority(server) == tier).toList())];
-        for (final server in rotate(diverse)) {
-          if (count >= (protocol == 'wireguard' ? 8 : 24)) break;
-          if (hosts.add(sha256.convert(utf8.encode(server.profile)).toString())) { candidates.add(server); count++; }
+        final rotated = rotate(diverse);
+        // Endpoints that just refused TCP go last: ordering hint, not a veto.
+        final sequence = [...rotated.where((s) => !knownDown(s)), ...rotated.where(knownDown)];
+        final picked = <VpnServer>[];
+        for (final server in sequence) {
+          if (picked.length >= wideCap) break;
+          if (!hosts.add(sha256.convert(utf8.encode(server.profile)).toString())) continue;
+          if (!limiter.tryAdd(server)) continue;
+          picked.add(server);
         }
+        wideByProtocol[protocol] = picked;
+        candidates.addAll(picked);
       }
+      searchTrace.add('Пул → выборка', input: pool.length, output: candidates.length, elapsed: funnelClock.elapsed);
       autoStatus = 'Сеть: ${context.label} · оценка ${candidates.length} адресов · опыт: ${_selector.samples}'; _notify();
       final cacheFresh = _backgroundMeasuredAt != null && _backgroundContext?.sameConnection(context) == true &&
         DateTime.now().difference(_backgroundMeasuredAt!) < const Duration(minutes: 3);
@@ -765,8 +888,50 @@ class VpnViewModel extends ChangeNotifier {
             if (value.checkedAt == null || DateTime.now().difference(value.checkedAt!) < const Duration(minutes:15)) server.id: value,
       };
       final missing = candidates.where((server) => !latency.containsKey(server.id)).toList();
-      if (deep && engine is! CandidateHost && missing.isNotEmpty) latency.addAll(await _autoMonitor.sample(missing));
+      if (missing.isNotEmpty && (widePrefilter || (deep && engine is! CandidateHost))) {
+        final tcpClock = Stopwatch()..start();
+        // A stuck sweep must not eat the whole quick-search budget: cut it off at 5 s.
+        final probed = await _autoMonitor.sample(missing,
+          parallel: widePrefilter ? 200 : null,
+          connectTimeout: widePrefilter ? const Duration(milliseconds: 1000) : null)
+          .timeout(const Duration(seconds: 5), onTimeout: () {
+            _autoMonitor.cancel();
+            return <String, HealthResult>{};
+          });
+        latency.addAll(probed);
+        searchTrace.add('TCP-предфильтр', input: missing.length,
+          output: probed.values.where((r) => r.state != Reachability.unreachable).length,
+          elapsed: tcpClock.elapsed);
+        if (widePrefilter) {
+          final stamp = DateTime.now();
+          var learned = false;
+          for (final server in missing) {
+            final state = probed[server.id]?.state;
+            if (state == Reachability.unreachable) {
+              _endpointDown[EndpointLimiter.endpointKey(server)] = stamp;
+            }
+            // Hundreds of address-level observations per search; they teach only the /24 and domain rows.
+            if (!context.ambiguous && (state == Reachability.reachable || state == Reachability.unreachable)) {
+              _features.recordEndpoint(context.environmentKey, server, state == Reachability.reachable, stamp);
+              learned = true;
+            }
+          }
+          if (_endpointDown.length > 3000) _endpointDown.remove(_endpointDown.keys.first);
+          if (learned) { _labStorage['features'] = _features.toJson(); _saveLabSoon(); }
+        }
+      }
       if (cancelled()) return;
+      if (widePrefilter) {
+        // Keep the earlier rotation/diversity order; move TCP-refusing endpoints behind the rest.
+        final wideTotal = candidates.length;
+        candidates.clear();
+        for (final protocol in ['wireguard', 'vless', 'shadowsocks']) {
+          final wide = wideByProtocol[protocol] ?? const <VpnServer>[];
+          bool down(VpnServer s) => latency[s.id]?.state == Reachability.unreachable;
+          candidates.addAll([...wide.where((s) => !down(s)), ...wide.where(down)].take(capFor(protocol)));
+        }
+        searchTrace.add('Отбор для Xray', input: wideTotal, output: candidates.length, elapsed: Duration.zero);
+      }
       // Recheck negatives once, including cached negatives, before lowering
       // their scheduling priority. Do not persist this as a failed protocol handshake.
       final unavailable = candidates.where((s) => latency[s.id]?.state == Reachability.unreachable).toList();
@@ -781,6 +946,7 @@ class VpnViewModel extends ChangeNotifier {
       for (final server in failedPreflight) {
         _selector.record(server, context, 'preflight_unreachable');
       }
+      clearRankCaches(); // the journal changed: recentPriority of these servers is now -1
       // Ten-minute scheduling cooldown, not neural training or a permanent ban.
       if (failedPreflight.isNotEmpty) {
         try { await store.saveSelector(_selector.encode()); } catch (_) { }
@@ -806,8 +972,7 @@ class VpnViewModel extends ChangeNotifier {
           s.protocol != 'wireguard' && _selector.workedBefore(s, context, now:rankingTime)).toList()
             ..sort((a, b) {
               final order = rank(a, b, null);
-              return order != 0 ? order : _selector.experienceScore(b, context, now:rankingTime)
-                  .compareTo(_selector.experienceScore(a, context, now:rankingTime));
+              return order != 0 ? order : experienceOf(b).compareTo(experienceOf(a));
             });
         final source = _selector.sourceReliability;
         ordered = ContextualSearchPlanner.quick(
@@ -825,13 +990,19 @@ class VpnViewModel extends ChangeNotifier {
       final recoveryRanked = _searchRecovery
           ? RecoveryPlanner.order(pool,recoveryHistory,context,rankingTime) : mixed;
       if (_searchRecovery) ordered = recoveryRanked.take(deep ? 8 : 6).toList();
-      if(engine is CandidateHost && (_searchRecovery || (deep && !ordered.any((s) => priority(s) == 1)))) {
-        final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery);
+      // Quick search without a proven server: screen up to a whole group in parallel through
+      // the candidate core and stop at the first that passes, instead of paying up to 5 s
+      // per dead server in a sequential tunnel loop. A proven server still goes first, as before.
+      final quickFirstWins = !deep && !_searchRecovery && engine is CandidateHost && !ordered.any((s) => priority(s) == 1);
+      if(engine is CandidateHost && (_searchRecovery || quickFirstWins || (deep && !ordered.any((s) => priority(s) == 1)))) {
+        final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery,
+          resolveCache:_resolveCache,resolveScope:context.environmentKey);
         final proxyRanked=_transportDiversity(mixed.where((s)=>s.protocol!='wireguard').toList());
-        final limit=_searchRecovery ? (deep ? 24 : 6) : min(6,_policy.deepCandidates);
+        final limit=quickFirstWins ? (context.metered != false ? CandidateLab.meteredHandshakeGroup : CandidateLab.handshakeGroup)
+            : _searchRecovery ? (deep ? 24 : 6) : min(6,_policy.deepCandidates);
         final known=proxyRanked.where((s)=>_selector.recentSpeed(s,context)>=targetBytesPerSecond).toList()
           ..sort((a,b)=>_selector.recentSpeed(b,context).compareTo(_selector.recentSpeed(a,context)));
-        final benchmark=known.isEmpty?null:known.first;
+        final benchmark=(quickFirstWins || known.isEmpty)?null:known.first;
         final proxyPool = _searchRecovery
             ? recoveryRanked.where((s)=>s.protocol!='wireguard').take(limit).toList()
             : [...rotate(proxyRanked.where((s)=>s!=benchmark).toList()).take(limit-(benchmark==null?0:1)),
@@ -853,32 +1024,42 @@ class VpnViewModel extends ChangeNotifier {
         final analysis=networkAnalysis?.fresh(context,DateTime.now())==true?networkAnalysis:null;
         autoAttemptReports.add('Профиль сети: таймаут HTTPS через прокси ${_searchRecovery ? 3 : analysis?.candidateTimeout.inSeconds??6} с; '
           '${analysis?.preferLiteralEndpoint==true?"IP-адреса серверов получают приоритет из-за неподтверждённого системного DNS":"имена и IP сохраняются в подборе"}; '
-          'замеров скорости ${_searchRecovery ? 0 : deep || analysis?.extraSpeedSample==true?3:2}');
+          'замеров скорости ${_searchRecovery || quickFirstWins ? 0 : deep || analysis?.extraSpeedSample==true?3:2}');
         searchProgress.total = proxyPool.length; searchProgress.completed = 0;
+        final xrayClock = Stopwatch()..start();
         final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,policy:SelectionPolicy(
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
-            fastSeconds:min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
+            fastSeconds:quickFirstWins ? min(7,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds-5))
+              : min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
             deepSeconds:min(_searchRecovery ? 18 : 30,min(_policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)))),
-          onAttempt:attempted, routeValid:validRoute, status:(value){autoStatus=value;_notify();},
+          onAttempt:attempted, firstWins:quickFirstWins, routeValid:validRoute, status:(value){autoStatus=value;_notify();},
           onResult:(finding){
             searchProgress.completed++;
             autoAttemptReports.add('Прокси-проверка: ${finding.report}');_notify();
           });
+        searchTrace.add('Xray-проверка', input: proxyPool.length,
+          output: findings.where((f)=>_searchRecovery || quickFirstWins ? f.error == null && f.latencyMs != null : f.usable).length,
+          elapsed: xrayClock.elapsed);
         if(cancelled()) return;
         for(final f in findings) {
           if(f.usable) {
             await _remember(f.server,context,f.latencyMs,
               'proxy_verified',speed:f.speed,reward:.2+.8*(f.speed/(f.speed+targetBytesPerSecond))*f.consistency);
           }
+          else if(quickFirstWins && f.error == null && f.latencyMs != null) {
+            // Passed the proxy check without a speed test: a weak but real success.
+            await _remember(f.server,context,f.latencyMs,'proxy_verified',reward:.2);
+          }
           else if(f.error?.startsWith('HTTPS через прокси:')==true) {
-            await _remember(f.server,context,null,'proxy_unconfirmed');
+            await _remember(f.server,context,null,'proxy_unconfirmed',evidence:FeatureStats.failureEvidence(f.error));
           }
         }
-        final usable=findings.where((f)=>_searchRecovery ? f.error == null && f.latencyMs != null : f.usable).toList();
-        if (_searchRecovery) usable.sort((a,b)=>a.latencyMs!.compareTo(b.latencyMs!));
+        clearRankCaches(); // proxy_verified results were just recorded and change priority()
+        final usable=findings.where((f)=>_searchRecovery || quickFirstWins ? f.error == null && f.latencyMs != null : f.usable).toList();
+        if (_searchRecovery || quickFirstWins) usable.sort((a,b)=>a.latencyMs!.compareTo(b.latencyMs!));
         ordered=ConnectionStrategy.tunnelQueue(
           usable.map((f)=>f.server).toList(), _searchRecovery ? recoveryRanked : mixed, deep:deep, priority:priority,
-          screened: findings.where((f)=>!f.usable).map((f)=>ConnectionStrategy.profileKey(f.server)).toSet());
+          screened: findings.where((f)=>quickFirstWins ? f.error != null : !f.usable).map((f)=>ConnectionStrategy.profileKey(f.server)).toSet());
         if (_searchRecovery) {
           final confirmed=usable.map((f)=>ConnectionStrategy.profileKey(f.server)).toSet();
           final failed=findings.where((f)=>f.error!=null).map((f)=>ConnectionStrategy.profileKey(f.server)).toSet();
@@ -892,6 +1073,7 @@ class VpnViewModel extends ChangeNotifier {
         autoAttemptReports.add('Прокси: в выборке ${proxyPool.length}, результатов ${findings.length}, '
           'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? 8 : 6}; '
           'неподтверждённые кандидаты требуют проверки туннеля.');
+        autoAttemptReports.add('Воронка: ${searchTrace.summary}');
         if(ordered.isEmpty) {
           _roundCanContinue=true;
           autoStatus='Прокси-проверка не нашла подтверждённого HTTPS и загрузки. VPN не включён; подробности в диагностике.';
@@ -1343,7 +1525,7 @@ class VpnViewModel extends ChangeNotifier {
       try {
         final raw = await store.loadNetworkLab();
         if (raw != null) {
-          _labStorage = Map<String,dynamic>.from(jsonDecode(raw) as Map);
+          _labStorage = Map<String,dynamic>.from(jsonDecode(raw) as Map); _featureStats = null;
           adaptiveRankingEnabled = _labStorage['adaptiveRankingEnabled'] != false;
         }
       } catch (_) { /* Use safe local defaults when the old file is absent. */ }
@@ -1354,7 +1536,7 @@ class VpnViewModel extends ChangeNotifier {
       if(engine is CandidateHost) {
       try {
         final raw=await store.loadNetworkLab();
-        if(raw!=null) _labStorage=Map<String,dynamic>.from(jsonDecode(raw) as Map);
+        if(raw!=null) { _labStorage=Map<String,dynamic>.from(jsonDecode(raw) as Map); _featureStats = null; }
         if(_labStorage['policy'] is String) _policy=SelectionPolicy.parse(_labStorage['policy'] as String);
         final context=await _network();
         for(final entry in _labStorage['analyses'] as List? ?? []) {
@@ -1893,7 +2075,7 @@ class VpnViewModel extends ChangeNotifier {
     _networkAnalyzer.cancel(); _cancelAccess();unawaited(_candidateLab?.cancel());
     _healthTimer?.cancel();
     _baselineTimer?.cancel(); _baselineMonitor.dispose();
-    _disposed = true; _autoEpoch++; _autoMonitor.cancel(); _backgroundEpoch++; _backgroundMonitor.cancel();
+    _disposed = true; _labSaveTimer?.cancel(); _autoEpoch++; _autoMonitor.cancel(); _dpiProbe.cancel(); _backgroundEpoch++; _backgroundMonitor.cancel();
     _backgroundTimer?.cancel(); _trafficTimer?.cancel(); _poll?.cancel(); _connectTimeout?.cancel();
     monitor.cancel();
     unawaited(_subscription?.cancel());

@@ -19,16 +19,21 @@ class ServerMonitor {
   int _generation = 0;
   Future<Map<String, HealthResult>>? _pending;
 
+  /// [parallel] and [connectTimeout] let a wide preflight use more sockets and a
+  /// shorter wait than the default sweep; omitted, behaviour is unchanged.
   Future<Map<String, HealthResult>> sample(List<VpnServer> candidates,
-      {void Function(String id, HealthResult result)? onResult}) {
+      {void Function(String id, HealthResult result)? onResult,
+       int? parallel, Duration? connectTimeout}) {
     if (_pending != null) return _pending!;
     final generation = _generation;
-    return _pending = _sample(candidates, generation, onResult).whenComplete(() {
+    return _pending = _sample(candidates, generation, onResult,
+        parallel ?? concurrency, connectTimeout ?? _defaultConnectTimeout).whenComplete(() {
       if (generation == _generation) _pending = null;
     });
   }
+  static const _defaultConnectTimeout = Duration(milliseconds: 1500);
   Future<Map<String, HealthResult>> _sample(List<VpnServer> candidates, int generation,
-      void Function(String, HealthResult)? onResult) async {
+      void Function(String, HealthResult)? onResult, int parallel, Duration connectTimeout) async {
     // Dart sockets follow the default route. Never grade endpoints through a
     // leftover/other VPN; native startup binds DNS and sockets to BaseNetwork.
     if (Platform.isAndroid && tcpOnly && _probe == null) {
@@ -43,6 +48,8 @@ class ServerMonitor {
     final results = <String, HealthResult>{};
     // Bound parallel sockets/processes, sharing ICMP for profiles on one host.
     final pings = <String, Future<int?>>{};
+    // Profiles sharing one host:port need a single TCP connect, not one each.
+    final tcpByEndpoint = <String, Future<HealthResult>>{};
     var next = 0;
     Future<void> worker() async {
       while (next < candidates.length && generation == _generation) {
@@ -52,7 +59,9 @@ class ServerMonitor {
           if (_probe != null) {
             result = await _probe(server);
           } else if (tcpOnly) {
-            result = server.transport == 'tcp' ? await _tcp(server, generation)
+            result = server.transport == 'tcp'
+              ? await tcpByEndpoint.putIfAbsent('${server.host.toLowerCase()}:${server.port}',
+                  () => _tcp(server, generation, connectTimeout))
               : const HealthResult(Reachability.notMeasured, null, 'UDP: требуется проверка туннеля');
           } else {
             final ms = await pings.putIfAbsent(server.host,
@@ -69,7 +78,7 @@ class ServerMonitor {
         }
       }
     }
-    await Future.wait(List.generate(candidates.length < concurrency ? candidates.length : concurrency, (_) => worker()));
+    await Future.wait(List.generate(candidates.length < parallel ? candidates.length : parallel, (_) => worker()));
     return results;
   }
   static int? parsePing(String output) {
@@ -95,11 +104,12 @@ class ServerMonitor {
       if (process != null) { process.kill(ProcessSignal.sigkill); _processes.remove(process); }
     }
   }
-  Future<HealthResult> _tcp(VpnServer server, int generation) async {
+  Future<HealthResult> _tcp(VpnServer server, int generation,
+      [Duration timeout = _defaultConnectTimeout]) async {
     if (server.transport != 'tcp') return const HealthResult(Reachability.notMeasured, null, 'ICMP: нет ответа');
     final watch = Stopwatch()..start();
     try {
-      final socket = await Socket.connect(server.host, server.port, timeout: const Duration(milliseconds: 1500));
+      final socket = await Socket.connect(server.host, server.port, timeout: timeout);
       _sockets.add(socket);
       try {
         if (generation != _generation) return const HealthResult(Reachability.paused);

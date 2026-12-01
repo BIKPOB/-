@@ -7,6 +7,7 @@ import 'models.dart';
 import 'speed_policy.dart';
 import 'network_analysis.dart';
 import 'proxy_profile.dart';
+import 'resolve_cache.dart';
 import 'selection_policy.dart';
 
 class CandidateResult {
@@ -48,19 +49,34 @@ class CandidateConfig {
   }
 }
 
-/// Health sweeps use up to twelve handshakes; speed comparisons keep three.
-/// Speed transfers are sequential
-/// to avoid grading each server against traffic from the other candidates.
+/// Why both HTTPS controls failed for one candidate.
+class _RaceFailure implements Exception {
+  _RaceFailure(this.kinds);
+  final List<String> kinds;
+  @override String toString() => 'HTTPS controls failed: ${kinds.join('/')}';
+}
+String _kind(Object error) => error is _RaceFailure ? error.kinds.join('/') : '${error.runtimeType}';
+
+/// Handshakes (a few bytes each) run for a whole group at once through one core;
+/// twelve per group, six on metered networks. Speed transfers stay strictly
+/// sequential, so a server is never graded against traffic from the others.
 class CandidateLab {
-  CandidateLab(this.host, {NetworkAnalyzer? probe, this.recovery = false}) : _probe=probe??NetworkAnalyzer();
+  CandidateLab(this.host, {NetworkAnalyzer? probe, this.recovery = false, this.resolveCache, this.resolveScope = ''}) : _probe=probe??NetworkAnalyzer();
+  static const handshakeGroup = 12, meteredHandshakeGroup = 6;
+  /// After the first candidate passes in first-wins mode, others get this long to
+  /// answer too, so the tunnel queue starts with a few verified servers, not one.
+  static const firstWinsGrace = Duration(milliseconds:800);
   final bool recovery;
+  /// Optional: reuse recent resolutions of the same host on the same network.
+  final ResolveCache? resolveCache;
+  final String resolveScope;
   final CandidateHost host;
   final NetworkAnalyzer _probe;
   int _epoch=0;
   Future<void>? _pending;
   Future<int> _raceHttps(int port, Duration timeout) async {
     final result=Completer<int>();
-    var failures=0;
+    final kinds=<String>[];
     for (final address in [
       'https://www.gstatic.com/generate_204',
       'https://cp.cloudflare.com/generate_204',
@@ -69,15 +85,26 @@ class CandidateLab {
         try {
           final latency=await _probe.https(Uri.parse(address),proxyPort:port,timeout:timeout);
           if (!result.isCompleted) result.complete(latency);
-        } catch (_) {
-          failures++;
-          if (failures == 2 && !result.isCompleted) {
-            result.completeError(const HttpException('Neither HTTPS control passed'));
-          }
+        } catch (e) {
+          kinds.add('${e.runtimeType}');
+          if (kinds.length == 2 && !result.isCompleted) result.completeError(_RaceFailure(kinds));
         }
       }());
     }
     return result.future.timeout(timeout);
+  }
+  /// Background health sweeps keep the old cheap behaviour (second control only after
+  /// the first fails) so metered networks do not pay for two handshakes per server.
+  Future<int> _sequentialHttps(int port, Duration timeout) async {
+    try {
+      return await _probe.https(Uri.parse('https://www.gstatic.com/generate_204'),proxyPort:port,timeout:timeout);
+    } catch (first) {
+      try {
+        return await _probe.https(Uri.parse('https://cp.cloudflare.com/generate_204'),proxyPort:port,timeout:timeout);
+      } catch (second) {
+        throw _RaceFailure(['${first.runtimeType}','${second.runtimeType}']);
+      }
+    }
   }
   Future<void> _stop() => host.stopCandidates().timeout(const Duration(seconds:5));
   Future<void> cancel() async {
@@ -89,7 +116,7 @@ class CandidateLab {
   Future<List<CandidateResult>> run(List<VpnServer> candidates,{required bool deep,
       required bool metered, bool healthOnly=false, int target=131072, NetworkAnalysis? analysis, SelectionPolicy policy=const SelectionPolicy(), required Future<bool> Function() routeValid,
       required void Function(String) status, void Function(CandidateResult)? onResult,
-      Future<void> Function(List<VpnServer>)? onAttempt}) async {
+      Future<void> Function(List<VpnServer>)? onAttempt, bool firstWins=false}) async {
     final token=++_epoch;
     final done=Completer<void>();_pending=done.future;
     final results=<CandidateResult>[];
@@ -98,6 +125,9 @@ class CandidateLab {
     void update(String value) {phase=value;status(value);}
     Future<bool> validRoute() => routeValid().timeout(const Duration(seconds:5));
     final clock=Stopwatch()..start();
+    // First-wins is a quick-search mode: HTTPS through the candidate proxy is the
+    // only test. The first server that passes ends the search, no speed ranking.
+    final fastFirst=firstWins && !deep && !healthOnly && !recovery;
     final budget=Duration(seconds:deep?policy.deepSeconds:policy.fastSeconds);
     final timer=Timer(budget,(){_epoch++;_probe.cancel();unawaited(_stop().catchError((Object _) {}));});
     final progressTimer=Timer.periodic(const Duration(seconds:1),(_) {
@@ -117,7 +147,7 @@ class CandidateLab {
     try {
       if(!await validRoute()) throw StateError('Маршрут изменился до проверки');
       final pool=candidates.where((s)=>s.protocol!='wireguard').take(deep?policy.deepCandidates:policy.fastCandidates).toList();
-      final groupSize=healthOnly ? (metered ? 6 : 12) : 3;
+      final groupSize=metered ? meteredHandshakeGroup : handshakeGroup;
       final timeout=recovery ? const Duration(seconds:3) : analysis?.candidateTimeout??const Duration(seconds:6);
       final rounds=deep || analysis?.extraSpeedSample==true?3:2;
       var speedTests=0, qualified=0;
@@ -137,8 +167,15 @@ class CandidateLab {
         final entries=<({VpnServer server,String endpoint,int port})>[];
         await Future.wait(servers.map((s) async {
           try {
+            ProxyProfile.parse(s.profile);
+          } catch(e) {
+            // An unparsable profile is rejected here, before it can cost a core start.
+            if(live()) record(CandidateResult(s,null,[], 'Профиль не разобран: ${e.runtimeType}'));
+            return;
+          }
+          try {
             final literal = InternetAddress.tryParse(s.host);
-            final endpoint = literal?.address ?? await host.resolveCandidate(s.host)
+            final endpoint = literal?.address ?? await (resolveCache?.resolve(resolveScope, s.host, host.resolveCandidate) ?? host.resolveCandidate(s.host))
                 .timeout(Duration(seconds:recovery ? 2 : 5));
             final reservation=await ServerSocket.bind(InternetAddress.loopbackIPv4,0);
             final port=reservation.port;await reservation.close();
@@ -153,39 +190,53 @@ class CandidateLab {
         } catch(e) {
           await _stop();
           if(e is TimeoutException) throw StateError('Проверочный Xray не ответил вовремя; запуск VPN отменён');
-          if(servers.length>1) {for(final s in servers) {if(live()) await group([s]);}}
+          if(servers.length>1) {
+            // Halve instead of retrying one by one: one native-level rejection
+            // then costs about log2(n) starts instead of n.
+            final middle=servers.length~/2;
+            if(live()) await group(servers.sublist(0,middle));
+            if(live()) await group(servers.sublist(middle));
+          }
           else if(live()) {record(CandidateResult(servers.single,null,[], 'Проверочный Xray не запущен: ${e is CandidateStartException ? e.code : e.runtimeType}'));}
           return;
         }
         try {
-          update('Параллельная проверка HTTPS: ${entries.length} кандидата · отдельный проверочный прокси');
+          update(fastFirst
+              ? 'Параллельная проверка HTTPS: ${entries.length} кандидата · первый рабочий побеждает'
+              : 'Параллельная проверка HTTPS: ${entries.length} кандидата · отдельный проверочный прокси');
           final passing=<({VpnServer server,int port,int latency})>[];
-          await Future.wait(entries.map((e) async {
+          final firstPassed=Completer<void>();
+          var accepting=true;
+          final probes=Future.wait(entries.map((e) async {
             try {
               // Domain request traverses HTTP CONNECT and resolves at the proxy,
-              // not via the application's direct resolver.
-              final latency = recovery
+              // not via the application's direct resolver. Both independent controls
+              // race: a dead server no longer waits out one timeout before the second.
+              final latency = recovery || !healthOnly
                   ? await _raceHttps(e.port,timeout)
-                  : await _probe.https(Uri.parse('https://www.gstatic.com/generate_204'),proxyPort:e.port,timeout:timeout);
-              if(live()) {
+                  : await _sequentialHttps(e.port,timeout);
+              if(live() && accepting) {
                 if (healthOnly) { record(CandidateResult(e.server,latency,[],null)); }
-                else { passing.add((server:e.server,port:e.port,latency:latency)); }
+                else {
+                  passing.add((server:e.server,port:e.port,latency:latency));
+                  if(!firstPassed.isCompleted) firstPassed.complete();
+                }
               }
             } catch(first) {
-              if(!live()) return;
-              if (recovery) {
-                record(CandidateResult(e.server,null,[], 'HTTPS через прокси: ${first.runtimeType}'));
-                return;
-              }
-              try {
-                final latency=await _probe.https(Uri.parse('https://cp.cloudflare.com/generate_204'),proxyPort:e.port,timeout:timeout);
-                if(live()) {
-                  if (healthOnly) { record(CandidateResult(e.server,latency,[],null)); }
-                  else { passing.add((server:e.server,port:e.port,latency:latency)); }
-                }
-              } catch(second) {if(live()) record(CandidateResult(e.server,null,[], 'HTTPS через прокси: ${first.runtimeType}/${second.runtimeType}'));}
+              if(!live() || !accepting) return;
+              record(CandidateResult(e.server,null,[], 'HTTPS через прокси: ${_kind(first)}'));
             }
           }));
+          if (fastFirst) {
+            // Whoever has not answered by now is unknown, not failed: no result is
+            // recorded for it, so it is neither penalised nor learned from.
+            await Future.any(<Future<void>>[probes, firstPassed.future.then((_) => Future<void>.delayed(firstWinsGrace))]);
+            accepting=false;
+            passing.sort((a,b)=>a.latency.compareTo(b.latency));
+            for (final e in passing) { if (live()) record(CandidateResult(e.server,e.latency,const [],null)); }
+            return;
+          }
+          await probes;
           if (healthOnly) {
             for (final e in passing) { if (live()) record(CandidateResult(e.server,e.latency,[],null)); }
             return;
@@ -211,11 +262,11 @@ class CandidateLab {
               if(value.usable && (deep ? SpeedPolicy.deepProgressiveSamples(value.speeds,target) : value.speed>=target)) qualified++;
             }
           }
-        } finally {if (recovery) _probe.cancel(); await _stop();}
+        } finally {if (recovery || fastFirst) _probe.cancel(); await _stop();}
       }
       for(var i=0;i<pool.length && live();i+=groupSize) {
         await group(pool.sublist(i,min(i+groupSize,pool.length)));
-        if ((recovery && results.any((r) => r.error == null && r.latencyMs != null)) ||
+        if (((recovery || fastFirst) && results.any((r) => r.error == null && r.latencyMs != null)) ||
             speedTests>=maxSpeedTests || remainingSamples<rounds || comparisonDone()) { break; }
       }
       if(token!=_epoch && clock.elapsed<budget) return [];

@@ -5,6 +5,7 @@ import 'package:quiet_vpn/core/candidate_lab.dart';
 import 'package:quiet_vpn/core/models.dart';
 import 'package:quiet_vpn/core/network_analysis.dart';
 import 'package:quiet_vpn/core/network_context.dart';
+import 'package:quiet_vpn/core/resolve_cache.dart';
 import 'package:quiet_vpn/core/selection_policy.dart';
 import 'package:quiet_vpn/core/search_rotation.dart';
 import 'package:quiet_vpn/platform/candidate_host.dart';
@@ -96,11 +97,11 @@ Future<void> stalledTlsRegression() async {
     final host=StalledProxyHost(acknowledge:acknowledge);
     final reports=<CandidateResult>[],statuses=<String>[];
     final results=await CandidateLab(host,probe:ShortDeadlineProbe()).run(
-      [for(var i=1;i<=6;i++) fixture(i)],deep:false,metered:true,
+      [for(var i=1;i<=12;i++) fixture(i)],deep:false,metered:true,
       routeValid:() async=>true,status:statuses.add,onResult:reports.add)
       .timeout(const Duration(seconds:5));
-    check(results.length==6 && results.every((r)=>!r.usable),'Stalled CONNECT/TLS skipped candidates');
-    check(reports.length==6 && statuses.where((s)=>s.startsWith('Параллельная')).length==2,
+    check(results.length==12 && results.every((r)=>!r.usable),'Stalled CONNECT/TLS skipped candidates');
+    check(reports.length==12 && statuses.where((s)=>s.startsWith('Параллельная')).length==2,
       'No live results or no advancement to the next group');
     check(host.listeners.isEmpty && host.peers.isEmpty,'Stalled proxy resources survived cleanup');
   }
@@ -138,8 +139,9 @@ Future<void> rotationIntegration() async {
   await probe.entered.future;
   await lab.cancel();await pending;
   final next=SearchRotation(data).order(candidates,'wifi',(s)=>s.id,now);
-  check(next.first.id=='4','Cancelled search consumed unstarted groups or lost progress');
-  check(next.take(24).last.id=='27','Rotation did not advance beyond the shortlist');
+  // A metered group holds six candidates, so ids 1-6 were started before the cancel.
+  check(next.first.id=='7','Cancelled search consumed unstarted groups or lost progress');
+  check(next.take(24).last.id=='30','Rotation did not advance beyond the shortlist');
   final speedHost=Host(), speedProbe=RecoveringSpeedProbe();
   final results=await CandidateLab(speedHost,probe:speedProbe).run(
     candidates.take(6).toList(),deep:false,metered:true,target:1000000,
@@ -153,6 +155,84 @@ Future<void> rotationIntegration() async {
     check(results.where((r)=>r.usable).length==(deep?3:2),
       'Search stopped before comparing the required qualified candidates');
   }
+}
+class OneControlBlockedProbe extends NetworkAnalyzer {
+  int gstatic=0,cloudflare=0;
+  @override Future<int> https(Uri uri,{int? proxyPort,int bytes=0,int maxBytes=4096,
+      Duration timeout=const Duration(seconds:6)}) async {
+    if(bytes>0) return 2000000;
+    if(uri.host=='www.gstatic.com') {gstatic++;throw const SocketException('blocked control fixture');}
+    cloudflare++;return 45;
+  }
+}
+Future<void> raceAndValidation() async {
+  final probe=OneControlBlockedProbe();
+  final results=await CandidateLab(Host(),probe:probe).run(
+    [fixture(1),fixture(2),fixture(3)],deep:false,metered:true,target:1000000,
+    routeValid:()async=>true,status:(_){});
+  check(probe.gstatic==3 && probe.cloudflare==3,'Both HTTPS controls were not raced for every candidate');
+  check(results.where((r)=>r.usable).length==2,'A blocked first control hid candidates that pass the second one');
+  final broken=VpnServer.fromJson({...fixture(4).toJson(),'profile':'garbage'});
+  final mixed=await CandidateLab(Host(),probe:OneControlBlockedProbe()).run(
+    [broken,fixture(1),fixture(2)],deep:false,metered:true,target:1000000,
+    routeValid:()async=>true,status:(_){});
+  check(mixed.any((r)=>r.server.id=='4' && r.error?.startsWith('Профиль не разобран')==true),
+    'Unparsable profile was not rejected before the core start');
+  check(mixed.where((r)=>r.usable).length==2,'Unparsable profile vetoed valid peers');
+}
+// Node 3 answers at once, node 2 after [midDelay], node 1 fails after a long wait.
+class FirstWinsProbe extends NetworkAnalyzer {
+  FirstWinsProbe(this.host,{this.midDelay=2500});
+  final Host host;final int midDelay;
+  @override Future<int> https(Uri uri,{int? proxyPort,int bytes=0,int maxBytes=4096,
+      Duration timeout=const Duration(seconds:6)}) async {
+    final node=host.ports[proxyPort]!;
+    if(node==3) {await Future<void>.delayed(const Duration(milliseconds:20));return 20;}
+    if(node==2) {await Future<void>.delayed(Duration(milliseconds:midDelay));return midDelay;}
+    await Future<void>.delayed(const Duration(milliseconds:2500));
+    throw const SocketException('slow dead fixture');
+  }
+}
+class AlwaysFailProbe extends NetworkAnalyzer {
+  @override Future<int> https(Uri uri,{int? proxyPort,int bytes=0,int maxBytes=4096,
+      Duration timeout=const Duration(seconds:6)}) async => throw const SocketException('dead fixture');
+}
+Future<List<CandidateResult>> firstWinsRun(Host host,NetworkAnalyzer probe) =>
+  CandidateLab(host,probe:probe).run([fixture(1),fixture(2),fixture(3)],deep:false,metered:true,
+    target:1000000,firstWins:true,routeValid:()async=>true,status:(_){});
+Future<void> firstWinsLab() async {
+  var host=Host();
+  final clock=Stopwatch()..start();
+  var results=await firstWinsRun(host,FirstWinsProbe(host));
+  check(clock.elapsedMilliseconds<2000,'First-wins waited for the slow candidates (${clock.elapsedMilliseconds} ms)');
+  check(results.length==1 && results.single.server.id=='3' && results.single.error==null && results.single.latencyMs==20,
+    'First-wins did not return exactly the fast passing candidate; stragglers must stay unrecorded');
+  check(results.single.speeds.isEmpty,'First-wins ran a speed test');
+  check(host.stops>=1 && !host.running,'The candidate core was not stopped after an early finish');
+  // A second candidate that answers inside the grace period joins the queue, fastest first.
+  host=Host();
+  results=await firstWinsRun(host,FirstWinsProbe(host,midDelay:100));
+  check(results.map((r)=>r.server.id).join(',')=='3,2','Candidates inside the grace period were lost or misordered');
+  // Nobody passes: every failure is reported and nothing hangs.
+  host=Host();
+  results=await firstWinsRun(host,AlwaysFailProbe());
+  check(results.length==3 && results.every((r)=>r.error?.startsWith('HTTPS через прокси:')==true),
+    'Failures were not reported when nothing passed');
+}
+class CountingHost extends Host {
+  int lookups=0;
+  @override Future<String> resolveCandidate(String host) {lookups++;return super.resolveCandidate(host);}
+}
+Future<void> resolveCacheIntegration() async {
+  final cache=ResolveCache(),host=CountingHost();
+  Future<void> search(String scope,List<VpnServer> servers) => CandidateLab(host,probe:OneControlBlockedProbe(),
+    resolveCache:cache,resolveScope:scope).run(servers,deep:false,metered:true,target:1000000,
+    routeValid:()async=>true,status:(_){});
+  await search('wifi-a',[fixture(1),fixture(2),fixture(3)]);
+  await search('wifi-a',[fixture(1),fixture(2),fixture(3)]);
+  check(host.lookups==3,'The second search on one network resolved the same hosts again');
+  await search('wifi-b',[fixture(1)]);
+  check(host.lookups==4,'A cached resolution leaked to another network');
 }
 class BlockedControlProbe extends NetworkAnalyzer {
   BlockedControlProbe({this.allBlocked=false});
@@ -212,13 +292,17 @@ Future<void> main() async {
   check(actualProbe.rounds.isEmpty && health.every((r)=>r.speeds.isEmpty),'Background check downloaded speed payloads');
   check(!healthHost.running,'Background core leaked');
   await rotationIntegration();
+  await raceAndValidation();
+  await resolveCacheIntegration();
+  await firstWinsLab();
   await stalledTlsRegression();
   final candidates=[fixture(1),fixture(2),fixture(3)];
   final host=Host(),bad=Host()..badFirst=true;
   final probe=Probe(host);
   final results=await CandidateLab(host,probe:probe).run(candidates,deep:true,metered:true,
     target:2000000,routeValid:() async=>true,status:(_){});
-  check(probe.maxHandshakes==3,'Handshakes did not run concurrently');
+  // Three candidates, each racing two independent HTTPS controls.
+  check(probe.maxHandshakes==6,'Handshakes did not run concurrently');
   check(probe.maxDownloads==1,'Speed tests competed for bandwidth');
   check(results.first.server.id=='2' && results.first.speed==1000000,'Burst speed beat stable minimum');
   check(!host.running && host.stops>0,'Core left running');
