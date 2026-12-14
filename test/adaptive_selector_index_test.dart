@@ -43,9 +43,9 @@ void main() {
     final now = DateTime.utc(2026, 12, 15);
     expect(selector.workedBefore(candidate, network, now: now), isFalse);
     selector.record(candidate, network, 'verified', now: now);
-    expect(selector.workedBefore(candidate, network, now: now), isTrue);
-    selector.journal.last['time'] = now.subtract(const Duration(days: 8)).toIso8601String();
-    expect(selector.workedBefore(candidate, network, now: now), isFalse);
+    expect(selector.recentPriority(candidate, network, now: now), 1);
+    selector.journal.last['time'] = now.subtract(const Duration(days: 2)).toIso8601String();
+    expect(selector.recentPriority(candidate, network, now: now), 0);
     selector.journal.clear();
     expect(selector.recentPriority(candidate, network, now: now), 0);
   });
