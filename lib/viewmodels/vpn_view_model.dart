@@ -1558,7 +1558,9 @@ class VpnViewModel extends ChangeNotifier {
   String? connectionStage;
   Future<void> _releaseTrafficGate() async {
     if (_trafficGateReleaseInProgress || _disposed || engine is! TrafficGateHost ||
-        !(engine as TrafficGateHost).trafficGateActive) return;
+        !(engine as TrafficGateHost).trafficGateActive) {
+      return;
+    }
     _trafficGateReleaseInProgress = true;
     try {
       await (engine as TrafficGateHost).releaseTrafficGate();
