@@ -319,7 +319,9 @@ class AdaptiveSelector {
       selector.sourceReliability = SourceReliability.decode(j['sourceReliability']);
       selector.model = restored ?? LinearModel();
       selector.history.addAll(parsed);
-      selector.samples = j['samples'] as int;
+      // Version 2 weights are discarded, so their training count must not
+      // be reported as samples in the fresh sparse model.
+      selector.samples = version == 3 ? j['samples'] as int : 0;
     } catch (_) {
       return AdaptiveSelector();
     }
