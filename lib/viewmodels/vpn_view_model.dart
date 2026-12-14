@@ -1374,6 +1374,7 @@ class VpnViewModel extends ChangeNotifier {
             },status:(_){});
           if (!live()) return;
           for (final result in results) {
+            if (!live()) return;
             if (result.usable) {
               await _remember(result.server,context,result.latencyMs,'proxy_verified',
                 speed:result.speed,
