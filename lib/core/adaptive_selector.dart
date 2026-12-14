@@ -61,7 +61,9 @@ class AdaptiveSelector {
 
   void _syncJournalIndex() {
     if (journal.length == _indexedCount &&
-        (journal.isEmpty ? _indexedLast == null : identical(journal.last, _indexedLast))) return;
+        (journal.isEmpty ? _indexedLast == null : identical(journal.last, _indexedLast))) {
+      return;
+    }
     _byProfile.clear();
     _byId.clear();
     var sequence = 0;
