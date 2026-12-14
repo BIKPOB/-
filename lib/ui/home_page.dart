@@ -571,7 +571,7 @@ class _HomePageState extends State<HomePage>
           if (vm.autoPlan.isNotEmpty) Text(vm.autoPlan),
           Text('Резерв: ${vm.reserveStatus}'),
           const Text(
-            'Резерв VLESS/Shadowsocks проверяется автоматически. На Android восстановление работает, пока приложение открыто; на Windows — также в трее. Смена сервера может вызвать паузу.',
+            'Smart Idle: поиск резерва VLESS/Shadowsocks запускается после 20 секунд без пользовательского трафика через VPN. На Android наблюдение продолжается и при переходе в обходное приложение, пока работает VPN-служба. WireGuard пока только мониторируется. Смена сервера может прервать активные соединения.',
           ),
           if (vm.reconnectAdvice != null) ...[
             Text(vm.reconnectAdvice!),
