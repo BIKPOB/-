@@ -73,7 +73,7 @@ class LinearModel {
           pair is! List || pair.length != 2) { return null; }
       final weight = pair[0], squares = pair[1];
       if (weight is! num || squares is! num ||
-          !weight.isFinite || !squares.isFinite || squares < 0) return null;
+          !weight.isFinite || !squares.isFinite || squares < 0) { return null; }
       model._weights[index] = weight.toDouble();
       model._squares[index] = squares.toDouble();
     }
