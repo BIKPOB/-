@@ -165,6 +165,19 @@ new_else = '''            } else {
 if old_else in s:
     s = s.replace(old_else, new_else)
     manager.write_text(s)
+# Also upgrade the earlier draft of this patch, which nulled the listener
+# before sendDisconnectedBroadCast() could publish the final state.
+old_else_draft = '''            } else {
+                Log.e(V2rayCoreManager.class.getSimpleName(), "stopCore: core is not running; closing retained VPN interface.");
+                if (v2rayServicesListener != null) {
+                    v2rayServicesListener.stopService();
+                    v2rayServicesListener = null;
+                }
+            }
+            sendDisconnectedBroadCast();'''
+if old_else_draft in s:
+    s = s.replace(old_else_draft, new_else)
+    manager.write_text(s)
 
 service = java/'services/V2rayVPNService.java'
 s = service.read_text()
