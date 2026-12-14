@@ -68,22 +68,30 @@ s = manager.read_text()
 if 'quietKeepTunOnShutdown' not in s:
     s = s.replace('    private CoreController coreController;',
                   '    private CoreController coreController;\n    private volatile boolean quietKeepTunOnShutdown = false;')
-    old = '''                    try {
+    old_variants = [
+        '''                    try {
+                        v2rayServicesListener.stopService();
+                        // Retain listener for stopCore acknowledgement.
+                        return 0;
+                    } catch (Exception e) {''',
+        '''                    try {
                         v2rayServicesListener.stopService();
                         v2rayServicesListener = null;
                         return 0;
-                    } catch (Exception e) {'''
+                    } catch (Exception e) {''',
+    ]
     new = '''                    if (quietKeepTunOnShutdown) {
                         // A controlled server handover stops only the core, not VpnService/TUN.
                         return 0;
                     }
                     try {
                         v2rayServicesListener.stopService();
-                        v2rayServicesListener = null;
+                        // Retain listener for stopCore acknowledgement.
                         return 0;
                     } catch (Exception e) {'''
-    assert s.count(old) == 1
-    s = s.replace(old, new)
+    matches = [candidate for candidate in old_variants if s.count(candidate) == 1]
+    assert len(matches) == 1, 'Pinned Xray shutdown callback changed'
+    s = s.replace(matches[0], new)
     method = '''    private void stopCorePreservingTun() {
         if (countDownTimer != null) {
             countDownTimer.cancel();
