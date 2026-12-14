@@ -4,6 +4,8 @@ import 'package:crypto/crypto.dart';
 import 'models.dart';
 import 'network_context.dart';
 import 'contextual_search.dart';
+import 'feature_stats.dart';
+import 'linear_model.dart';
 
 /// Small on-device neural classifier: 18 inputs, 6 tanh units, sigmoid output.
 /// Starts untrained; learns only from verified connections, not ICMP responses.
@@ -45,6 +47,7 @@ class AdaptiveSelector {
   }
   late List<List<double>> hidden;
   List<double> output = List.filled(7, 0);
+  LinearModel model = LinearModel();
   final history = <String, List<int>>{};
   int samples = 0;
   final journal = <Map<String, dynamic>>[];
@@ -228,9 +231,127 @@ class AdaptiveSelector {
     for (var j = 0; j < 6; j++) { z += output[j] * h[j]; }
     return 1 / (1 + exp(-z.clamp(-30, 30)));
   }
-  double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
+  /// Sparse server-property features, crossed with the current network class.
+  Map<int, double> _vector(VpnServer s, String network, int? latency, {NetworkContext? context}) {
+    final networkClass = network == 'mobile' ? 'mobile' : network == 'wifi' ? 'wifi' : 'other';
+    final tokens = FeatureStats.featuresOf(s);
+    final country = s.countryCode.trim().toUpperCase();
+    if (country.length == 2 && RegExp(r'^[A-Z]{2}
+  void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
+    final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
+    model.train(_vector(s, network, latency, context: context), target);
     final x = features(s, network, latency, context: context);
-    return .65 * predict(x) + .25 * x[6] + .1 * x[5];
+    for (var step = 0; step < 4; step++) {
+      final h = _activation(x), old = List<double>.from(output);
+      final error = predict(x) - (reward ?? (success ? 1 : 0)).clamp(0, 1);
+      for (var j = 0; j < 6; j++) {
+        final delta = error * old[j] * (1 - h[j] * h[j]);
+        for (var i = 0; i < 18; i++) { hidden[j][i] -= .08 * delta * x[i]; }
+        hidden[j][18] -= .08 * delta;
+        output[j] -= .08 * error * h[j];
+      }
+      output[6] -= .08 * error;
+    }
+    final id = key(s, context?.environmentKey ?? network), h = history.putIfAbsent(key(s, context?.environmentKey ?? network), () => [0, 0]);
+    h[0] += success ? 1 : 0; h[1]++; samples++;
+    if (history.length > 500) history.remove(history.keys.firstWhere((k) => k != id));
+  }
+  String encode() => jsonEncode({'version': 3, 'journal': journal, 'model': model.toJson(),
+    'history': history, 'samples': samples, 'proven': proven,
+    'sourceReliability': sourceReliability.encode()});
+  static AdaptiveSelector decode(String? raw) {
+    final model = AdaptiveSelector();
+    if (raw == null) return model;
+    try {
+      final j = jsonDecode(raw) as Map;
+      final version = j['version'];
+      if (version != 2 && version != 3) return model;
+      LinearModel? restored;
+      if (version == 3) {
+        restored = LinearModel.fromJson(j['model']);
+        if (restored == null) return model;
+      }
+      List<List<double>>? h;
+      List<double>? o;
+      if (version == 2) {
+        h = (j['hidden'] as List).map((r) => (r as List).map((n) => (n as num).toDouble()).toList()).toList();
+        o = (j['output'] as List).map((n) => (n as num).toDouble()).toList();
+        if (h.length != 6 || h.any((r) => r.length != 19) || o.length != 7 || [...h.expand((r) => r), ...o].any((v) => !v.isFinite)) return model;
+      }
+      final records = Map<String, dynamic>.from(j['history'] as Map);
+      if (records.length > 1000) return model;
+      final parsed = records.map((k, v) => MapEntry(k, (v as List).cast<int>()));
+      if (parsed.values.any((r) => r.length != 2 || r[0] < 0 || r[1] < r[0])) return model;
+      final entries = j['journal'];
+      if (entries is List && entries.length <= 1000) {
+        for (final entry in entries) {
+          if (entry is! Map || entry.keys.any((key) => key is! String)) continue;
+          final row = Map<String, dynamic>.from(entry);
+          if (row['time'] is! String || DateTime.tryParse(row['time'] as String) == null ||
+              row['profile'] is! String || row['network'] is! String ||
+              row['protocol'] is! String || row['outcome'] is! String) { continue; }
+          var valid = true;
+          for (final field in ['bytesPerSecond', 'verifiedLatencyMs']) {
+            final value = row[field];
+            if (value != null && (value is! num || !value.isFinite || value < 0)) {
+              valid = false;
+            }
+          }
+          if (valid) model.journal.add(row);
+        }
+      }
+      final proofs = j['proven'];
+      if (proofs is Map && proofs.length <= 800) {
+        for (final entry in proofs.entries) {
+          if (entry.key is! String || (entry.key as String).length != 64 ||
+              entry.value is! List || (entry.value as List).length > 3) { continue; }
+          final items = <Map<String, dynamic>>[];
+          for (final row in entry.value as List) {
+            if (row is! Map) continue;
+            final parsed = Map<String, dynamic>.from(row);
+            if (parsed['networkKey'] is! String || parsed['time'] is! String ||
+                parsed['network'] is! String ||
+                DateTime.tryParse(parsed['time'] as String) == null) { continue; }
+            items.add(parsed);
+          }
+          if (items.isNotEmpty) model.proven[entry.key as String] = items;
+        }
+      }
+      model.sourceReliability = SourceReliability.decode(j['sourceReliability']);
+      if (version == 2) { model.hidden = h!; model.output = o!; }
+      model.model = restored ?? LinearModel();
+      model.history.addAll(parsed); model.samples = j['samples'] as int;
+    } catch (_) { return AdaptiveSelector(); }
+    return model;
+  }
+}
+
+).hasMatch(country)) tokens.add('cc:$country');
+    final scale = 1 / sqrt(tokens.length * 2);
+    final x = <int, double>{};
+    void put(String token, double value) {
+      final index = LinearModel.index(token);
+      x[index] = (x[index] ?? 0) + value;
+    }
+    for (final token in tokens) {
+      put(token, scale);
+      put('$networkClass|$token', scale);
+    }
+    final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
+    put('num:lat', latency == null ? 0 : 1 / (1 + latency / 200));
+    put('num:hist', (h[0] + 1) / (h[1] + 2) - .5);
+    put('num:histn', min(h[1], 10) / 10);
+    final numbers = (context ?? NetworkContext(type: network)).features;
+    for (var i = 0; i < numbers.length; i++) { put('ctx:$i', numbers[i]); }
+    return x;
+  }
+
+  double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
+    final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
+    final learned = model.predict(_vector(s, network, latency, context: context));
+    final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
+    final historyRatio = (h[0] + 1) / (h[1] + 2);
+    return .65 * learned + .25 * historyRatio + .1 * latencyTerm;
   }
   void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
     final x = features(s, network, latency, context: context);
