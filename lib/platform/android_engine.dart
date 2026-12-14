@@ -165,12 +165,16 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   String _handoverGateConfig(String normalConfig) {
     final root = jsonDecode(normalConfig) as Map<String, dynamic>;
     final outbounds = root['outbounds'] as List<dynamic>;
-    if (!outbounds.any((item) => item is Map && item['tag'] == 'block')) {
-      outbounds.add({
-        'tag': 'block',
-        'protocol': 'blackhole',
-        'settings': <String, dynamic>{},
-      });
+    final block = <String, dynamic>{
+      'tag': 'block',
+      'protocol': 'blackhole',
+      'settings': <String, dynamic>{},
+    };
+    final blockIndex = outbounds.indexWhere((item) => item is Map && item['tag'] == 'block');
+    if (blockIndex < 0) {
+      outbounds.add(block);
+    } else {
+      outbounds[blockIndex] = block;
     }
     final routing = root['routing'] as Map<String, dynamic>;
     final rules = routing['rules'] as List<dynamic>;
