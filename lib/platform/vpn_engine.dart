@@ -6,6 +6,11 @@ abstract interface class QuickProbeSupport {
   void setQuickProbe(bool enabled);
 }
 
+/// Replaces an Xray outbound without closing the platform VPN/TUN interface.
+abstract interface class NativeHandoverHost {
+  Future<void> switchTunnel(VpnServer server);
+}
+
 /// Keeps explicitly requested VPN search active across Android screen lock.
 abstract interface class SearchSessionHost {
   Future<void> beginSearchSession({required bool deep});
