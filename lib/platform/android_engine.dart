@@ -8,12 +8,13 @@ import 'vpn_engine.dart';
 import 'candidate_host.dart';
 
 class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
-    QuickProbeSupport, SearchSessionHost, SearchCancelHost {
+    QuickProbeSupport, SearchSessionHost, SearchCancelHost, NativeHandoverHost {
   static const _wg = MethodChannel('quietvpn/wg');
   static const _xray = MethodChannel('flutter_v2ray_client');
   static const _stage = MethodChannel('quietvpn/xray-state');
   static const _searchSession = MethodChannel('quietvpn/search-session');
   static const _searchControl = MethodChannel('quietvpn/search-control');
+  static const _nativeHandover = MethodChannel('quietvpn/native-handover');
   final _searchCancel = StreamController<void>.broadcast();
   @override Stream<void> get searchCancelRequests => _searchCancel.stream;
   final _events = StreamController<EngineEvent>.broadcast();
@@ -103,7 +104,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         _verified = true;
         _emit(ConnectionState.connected, 'Туннель включён, интернет НЕ подтверждён: таймаут проверки Xray', false);
       }
-    } finally { _checking = false; }
+    } finally { if (epoch == _epoch) _checking = false; }
   }
   Future<void> _measureSpeedAfterQuick(int epoch) async {
     // The optional transfer must never delay the 15-second quick search.
@@ -145,6 +146,61 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     if(config!=null) await CandidatePorts.closed(config);
     _labConfiguration=null;
   }
+  /// Swap only the Xray core config; the native VpnService TUN fd stays open.
+  /// During the short core restart packets remain in TUN or are dropped, never
+  /// falling back to the physical network.
+  @override Future<void> switchTunnel(VpnServer server) async {
+    if (_stopping || _disposed || _active == 'wireguard' ||
+        !{'vless', 'shadowsocks'}.contains(server.protocol) ||
+        _xrayState != 'CONNECTED') {
+      throw StateError('Безразрывная смена доступна только для активного Xray VPN');
+    }
+    await _stage.invokeMethod<void>('cancelProbe')
+        .timeout(const Duration(seconds: 3));
+    final token = ++_epoch;
+    _verified = false;
+    _checking = false;
+    _starting = true;
+    _active = server.protocol;
+    _counters = null;
+    final bypass = await const MethodChannel('quietvpn/app-routing')
+        .invokeListMethod<String>('selected') ?? <String>[];
+    final logPath = await _stage.invokeMethod<String>('prepareDiagnostics');
+    final endpoint = await _stage.invokeMethod<String>('resolveEndpoint',
+        {'host': server.host, 'port': server.port})
+        .timeout(const Duration(seconds: 15));
+    if (token != _epoch || _stopping) return;
+    if (endpoint == null) throw StateError('DNS: не удалось разрешить адрес нового сервера');
+    final config = ProxyProfile.parse(server.profile).configurationWithDiagnostics(
+        errorLogPath: logPath, endpointAddress: endpoint);
+    _emit(ConnectionState.connecting, 'Смена сервера без закрытия VPN-интерфейса');
+    await _nativeHandover.invokeMethod<void>('switchXray', {
+      'remark': 'Quiet VPN',
+      'config': config,
+      'blocked_apps': bypass,
+      'bypass_subnets': null,
+    }).timeout(const Duration(seconds: 30));
+    if (token != _epoch || _stopping) return;
+    for (var i = 0; i < 80; i++) {
+      final stage = await _stage.invokeMethod<String>('stage')
+          .timeout(const Duration(seconds: 2));
+      if (token != _epoch || _stopping) return;
+      if (stage == 'CONNECTED') {
+        _xrayState = 'CONNECTED';
+        _starting = false;
+        _proxyEvent(); // Re-verify HTTPS through the retained TUN.
+        return;
+      }
+      if (stage == 'DISCONNECTED') {
+        _starting = false;
+        throw StateError('Новый Xray не запустился в действующем VPN-туннеле');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    _starting = false;
+    throw StateError('Таймаут подтверждения нового Xray в действующем VPN-туннеле');
+  }
+
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
     final token = ++_epoch;
     await stopCandidates();
