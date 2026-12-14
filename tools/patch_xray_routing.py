@@ -100,6 +100,8 @@ if 'quietKeepTunOnShutdown' not in s:
             quietKeepTunOnShutdown = true;
             try {
                 coreController.stopLoop();
+            } catch (Exception e) {
+                Log.e(V2rayCoreManager.class.getSimpleName(), "Core stop during retained-TUN handover failed", e);
             } finally {
                 quietKeepTunOnShutdown = false;
             }
