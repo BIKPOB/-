@@ -187,6 +187,12 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
       {
         'type': 'field',
         'inboundTag': ['tun'],
+        'port': '853',
+        'outboundTag': 'proxy',
+      },
+      {
+        'type': 'field',
+        'inboundTag': ['tun'],
         'outboundTag': 'quiet-handover-block',
       },
     ]);
@@ -230,7 +236,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
       };
 
       // Phase 1: bring up the candidate with a native Xray routing gate.
-      // Only TunnelProbe's two HTTPS endpoints and DNS are permitted; all
+      // Only TunnelProbe's two HTTPS endpoints and DNS (53/853) are permitted; all
       // other application packets stay inside TUN and hit blackhole.
       _handoverGateActive = true;
       _emit(ConnectionState.connecting, 'Проверка нового сервера в изолированном VPN-туннеле');
