@@ -17,6 +17,12 @@ abstract interface class SmartIdleControlHost {
   Stream<void> get smartIdleStopRequests;
 }
 
+/// Holds ordinary TUN traffic until a resume-time HTTPS probe succeeds.
+abstract interface class TrafficGateHost {
+  bool get trafficGateActive;
+  Future<void> releaseTrafficGate();
+}
+
 /// Keeps explicitly requested VPN search active across Android screen lock.
 abstract interface class SearchSessionHost {
   Future<void> beginSearchSession({required bool deep});
