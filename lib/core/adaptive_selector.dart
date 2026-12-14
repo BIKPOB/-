@@ -277,7 +277,7 @@ class AdaptiveSelector {
         final oldOutput = (j['output'] as List).map((n) => (n as num).toDouble()).toList();
         if (oldHidden.length != 6 || oldHidden.any((r) => r.length != 19) ||
             oldOutput.length != 7 ||
-            [...oldHidden.expand((r) => r), ...oldOutput].any((v) => !v.isFinite)) return selector;
+            [...oldHidden.expand((r) => r), ...oldOutput].any((v) => !v.isFinite)) { return selector; }
       }
       final records = Map<String, dynamic>.from(j['history'] as Map);
       if (records.length > historyLimit) return selector;
