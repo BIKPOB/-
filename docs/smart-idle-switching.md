@@ -29,9 +29,16 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
   must exceed 125% of the target.
 - The existing hourly byte budget, failed-candidate cooldown, two handovers per
   hour and ten-minute handover cooldown remain in force.
-- Before activating a candidate, the engine's quick-probe mode is enabled.
-  The new tunnel must report a successful HTTPS verification; if an actual
-  speed sample is available, it must not be below 80% of the target.
+- On Android VLESS/Shadowsocks, the existing native `VpnService` TUN file
+  descriptor is retained while the Xray core is stopped and restarted with the
+  candidate config. The shutdown callback is explicitly prevented from closing
+  the TUN. If the candidate core fails, the native manager attempts to restart
+  the previous config on that same TUN before returning failure. Packets during
+  the short core restart remain inside the VPN interface and may queue or drop;
+  they are not intentionally rerouted to the physical interface. This does not
+  preserve existing TCP sessions when the remote endpoint changes.
+- After the native swap, the new tunnel must pass a quick HTTPS verification;
+  if an actual speed sample is available, it must not be below 80% of the target.
 - If activation fails, the previous profile is attempted once. A failed
   rollback disables further automatic handovers.
 
@@ -46,23 +53,23 @@ alive. Windows continues observing the TUN interface while the window is
 minimized.
 
 The current reserve candidate engine is Xray-based and supports VLESS and
-Shadowsocks. An active WireGuard/AmneziaWG tunnel is monitored, but this
-version does not automatically replace it with a candidate. A native
-WireGuard candidate engine is a separate implementation task.
+Shadowsocks. Android uses a TUN-preserving native Xray core swap for these
+protocols. WireGuard/AmneziaWG is monitored but cannot use that Xray swap; a
+native in-place WireGuard peer reconfiguration is a separate task. Windows
+still uses the existing Xray TUN/WFP leak-block configuration and its current
+process-level reconnect path; the Android retained-TUN mechanism is not claimed
+for Windows.
 
 ## Important handover limitation
 
-This is a verified disconnect/reconnect handover, not migration of existing
-TCP sessions. The public IP can change and active streams may be interrupted.
-The quick HTTPS probe confirms the new tunnel before Quiet VPN reports it as
-verified, but this patch does not add a kernel/native packet queue that holds
-every application packet until the probe completes. During disconnect/reconnect,
-Android may briefly remove the VPN interface; physical-network blocking then
-depends on the user's Android always-on/lockdown setting. Windows protection
-depends on the existing tunnel/firewall configuration. This patch is therefore
-not a zero-leak guarantee. A native traffic gate or true parallel TUN handover
-is required before claiming that no application packet can leave before the
-verification completes.
+The Android Xray path now retains the native TUN interface across a core swap,
+so there is no deliberate interval in which the Android VPN interface is
+removed. Packets may still be dropped while the new core starts, and existing
+TCP sessions may break when the remote endpoint changes. This is not a promise
+of lossless session migration. Windows continues to rely on the existing Xray
+WFP leak-block mechanism while its process is restarted; that path requires
+separate native Windows validation before it can be described as an equivalent
+continuous gate. WireGuard/AmneziaWG does not yet have an in-place handover.
 
 ## Initial tuning values
 
