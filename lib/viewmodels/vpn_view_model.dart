@@ -1292,6 +1292,8 @@ class VpnViewModel extends ChangeNotifier {
   CandidateLab? _reserveLab;
   bool _reserveBusy = false;
   bool _handoverInProgress = false;
+  bool _trafficGateReleaseInProgress = false;
+  DateTime? _trafficGateRetryAt;
   final SmartIdlePolicy _idlePolicy;
   bool get _reserveAllowed => _foreground || _desktop || Platform.isAndroid;
   int _reserveEpoch = 0, _reserveCursor = 0;
@@ -1318,6 +1320,9 @@ class VpnViewModel extends ChangeNotifier {
     _cancelReserve();
     reserveStatus = value ? 'Ожидание 20 секунд без пользовательского трафика' : 'Автоматический поиск резерва выключен';
     if (syncService) _syncSmartIdleKeepAlive(value && state == ConnectionState.connected && activeServer?.protocol != 'wireguard');
+    if (!value && engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive) {
+      unawaited(_releaseTrafficGate());
+    }
     _notify();
     _scheduleTraffic();
   }
@@ -1443,7 +1448,7 @@ class VpnViewModel extends ChangeNotifier {
             state=ConnectionState.connecting;
             connectionVerified=false; internetVerified=false; measuredBytesPerSecond=null;
             connectionStage='Безразрывная замена Xray внутри действующего VPN';
-            _connectionEpoch++; _idlePolicy.reset(); _notify();
+            _connectionEpoch++; _notify();
             if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
             try {
               await (engine as NativeHandoverHost).switchTunnel(server);
@@ -1479,7 +1484,11 @@ class VpnViewModel extends ChangeNotifier {
           reserveStatus='Переход на проверенный резерв'; _notify();
           final ok=await activate(candidate.server);
           if (!allowed()) return;
-          if (ok) {reserveStatus='Переход подтверждён за ${watch.elapsed.inSeconds} с; пауза переключений 10 минут';}
+          if (ok) {
+            reserveStatus = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive
+                ? 'Резерв проверен; трафик будет выпущен после быстрой проверки при первом обращении'
+                : 'Переход подтверждён за ${watch.elapsed.inSeconds} с; пауза переключений 10 минут';
+          }
           else {
             _handoverPolicy.failed(candidate.server.profile,_reserveNow());
             reserveStatus='Резерв не подтвердился; одна попытка возврата'; _notify();
@@ -1531,6 +1540,24 @@ class VpnViewModel extends ChangeNotifier {
   final traffic = TrafficMeter();
   final _clock = Stopwatch()..start();
   String? connectionStage;
+  Future<void> _releaseTrafficGate() async {
+    if (_trafficGateReleaseInProgress || _disposed || engine is! TrafficGateHost ||
+        !(engine as TrafficGateHost).trafficGateActive) return;
+    _trafficGateReleaseInProgress = true;
+    try {
+      await (engine as TrafficGateHost).releaseTrafficGate();
+      _trafficGateRetryAt = null;
+      _idlePolicy.reset();
+      reserveStatus = 'Трафик разблокирован после повторной HTTPS-проверки';
+    } catch (error) {
+      _trafficGateRetryAt = _reserveNow().add(const Duration(seconds: 10));
+      reserveStatus = 'HTTPS-проверка при возобновлении не пройдена; трафик остаётся заблокирован. Повтор через 10 секунд';
+    } finally {
+      _trafficGateReleaseInProgress = false;
+      _notify();
+    }
+  }
+
   void _scheduleTraffic() {
     _trafficTimer?.cancel();
     final source = engine is TrafficSource ? engine as TrafficSource : null;
@@ -1542,13 +1569,14 @@ class VpnViewModel extends ChangeNotifier {
       TrafficCounters? counters;
       try { counters = await source.readTraffic().timeout(const Duration(seconds: 2)); } catch (_) { }
       if (_disposed || !reserveEnabled || !_reserveAllowed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
+      final gateActive = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
       final wasIdle = _idlePolicy.isIdle;
       if (counters == null) {
         traffic.reset();
-        _idlePolicy.observe(null, _reserveNow());
+        _idlePolicy.observe(null, _reserveNow(), strictActivity:gateActive);
       } else {
         traffic.sample(counters, _clock.elapsed);
-        _idlePolicy.observe(counters, _reserveNow());
+        _idlePolicy.observe(counters, _reserveNow(), strictActivity:gateActive);
       }
       if (wasIdle && !_idlePolicy.isIdle) {
         _reserveTimer?.cancel(); _reserveTimer=null;
@@ -1557,6 +1585,10 @@ class VpnViewModel extends ChangeNotifier {
           if (_reserve == null) _reserveAttempt = null;
           reserveStatus='Пользовательский трафик возобновился; поиск альтернатив остановлен';
         }
+      }
+      if (gateActive && !_idlePolicy.isIdle &&
+          (_trafficGateRetryAt == null || !_reserveNow().isBefore(_trafficGateRetryAt!))) {
+        unawaited(_releaseTrafficGate());
       }
       if (_idlePolicy.isIdle) _scheduleReserve();
       _notify(); _scheduleTraffic();
@@ -1957,6 +1989,9 @@ class VpnViewModel extends ChangeNotifier {
           if (internetVerified && event.latencyMs != null &&
               event.latencyMs! >= 0) { _rememberVerifiedHealth(event.latencyMs!); }
           if (!autoSelecting && internetVerified) { _learnManualConnection(); }
+          if (engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive) {
+            _idlePolicy.armTrafficGate(_reserveNow());
+          }
           _scheduleTraffic(); _scheduleBackgroundPreflight();
           if (reserveEnabled) _syncSmartIdleKeepAlive(true);
           _notify();
