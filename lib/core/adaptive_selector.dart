@@ -76,8 +76,8 @@ class AdaptiveSelector {
         'network': context.type,
         'verifiedLatencyMs': verifiedLatencyMs,
       });
-      if (contexts.length > 3) contexts.removeRange(3, contexts.length);
-      if (proven.length > provenLimit) proven.remove(proven.keys.first);
+      if (contexts.length > 3) { contexts.removeRange(3, contexts.length); }
+      if (proven.length > provenLimit) { proven.remove(proven.keys.first); }
     }
   }
   String key(VpnServer s, String network) => sha256.convert(utf8.encode('$network|${s.protocol}|${s.profile}')).toString();
@@ -102,7 +102,7 @@ class AdaptiveSelector {
       final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
-      if (age.isNegative || age >= const Duration(minutes: 10)) continue;
+      if (age.isNegative || age >= const Duration(minutes: 10)) { continue; }
       if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
       if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') return false;
     }
@@ -111,7 +111,7 @@ class AdaptiveSelector {
       final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
-      if (age.isNegative || age >= const Duration(days: 7)) continue;
+      if (age.isNegative || age >= const Duration(days: 7)) { continue; }
       if (row['profile'] == sameNetwork &&
           (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
           age < const Duration(minutes: 10)) { return false; }
@@ -142,7 +142,7 @@ class AdaptiveSelector {
       final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
-      if (age.isNegative || age >= const Duration(days: 7)) continue;
+      if (age.isNegative || age >= const Duration(days: 7)) { continue; }
       final networkWeight = exact ? 1.0 : row['network'] == context.type ? .30 : .12;
       final ageWeight = 1 / (1 + age.inHours / 24.0);
       final weight = networkWeight * ageWeight;
@@ -167,7 +167,7 @@ class AdaptiveSelector {
         final stamp = DateTime.tryParse(proof['time']?.toString() ?? '');
         if (stamp == null) continue;
         final age = clock.difference(stamp.toUtc());
-        if (age.isNegative || age >= const Duration(days: 7)) continue;
+        if (age.isNegative || age >= const Duration(days: 7)) { continue; }
         final exact = proof['networkKey'] == sameNetwork;
         final weight = (exact ? 1.0 : proof['network'] == context.type ? .30 : .12) /
             (1 + age.inHours / 24.0);
