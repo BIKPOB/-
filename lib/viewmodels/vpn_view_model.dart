@@ -1348,7 +1348,8 @@ class VpnViewModel extends ChangeNotifier {
       final metered=context.metered!=false;
       // Do not benchmark the live tunnel here: that would manufacture traffic and
       // defeat idle detection. Compare candidates with the last genuine tunnel sample.
-      final currentSpeed=measuredBytesPerSecond ?? 0;
+      final currentSpeed=networkContext.sameConnection(context) && internetVerified
+          ? measuredBytesPerSecond ?? 0 : 0;
       final needsReserve=_reserve==null || _reserveNetwork?.sameConnection(context)!=true ||
           _reserveTime==null || _reserveNow().difference(_reserveTime!)>=const Duration(minutes:2);
       final maySearch=_reserveAttempt==null || _reserveNow().difference(_reserveAttempt!)>=const Duration(minutes:10);
