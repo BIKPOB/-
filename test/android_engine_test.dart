@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/platform/android_engine.dart';
@@ -14,7 +15,8 @@ void main() {
   });
   tearDown(() {messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/candidate-lab'), null);});
   test('Android Xray handover keeps the native VPN service and TUN alive', () async {
-    var nativeSwitches = 0, starts = 0, stops = 0, probes = 0;
+    var nativeSwitches = 0, starts = 0, stops = 0, probes = 0, gateProbes = 0;
+    final nativeConfigs = <Map<String, dynamic>>[];
     final events = <EngineEvent>[];
     messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/wg'), (call) async {
       if (call.method == 'stage') return 'disconnected';
@@ -41,12 +43,18 @@ void main() {
         return {'delay': 25, 'latencyMs': 25, 'quality': true,
           'httpsVerified': true, 'detail': 'HTTPS подтверждён'};
       }
+      if (call.method == 'tunnelProbe') {
+        gateProbes++;
+        return {'delay': 19, 'latencyMs': 19, 'httpsVerified': true,
+          'quality': false, 'detail': 'HTTPS через gate подтверждён'};
+      }
       return null;
     });
     messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/native-handover'), (call) async {
       expect(call.method, 'switchXray');
       expect(call.arguments['config'], isA<String>());
       nativeSwitches++;
+      nativeConfigs.add(Map<String, dynamic>.from(jsonDecode(call.arguments['config']) as Map));
       return null;
     });
     final engine = AndroidEngine();
@@ -65,11 +73,19 @@ void main() {
       for (var i = 0; i < 40 && probes < 2; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      expect(nativeSwitches, 1);
+      expect(nativeSwitches, 2, reason: 'gate config must be committed to normal routing only after probe');
+      expect(gateProbes, 1);
+      final gateOutbounds = nativeConfigs.first['outbounds'] as List;
+      expect(gateOutbounds.any((item) => item['tag'] == 'quiet-handover-block'), isTrue);
+      final gateRules = (nativeConfigs.first['routing'] as Map)['rules'] as List;
+      expect(gateRules.first['domain'], contains('full:www.gstatic.com'));
+      final normalOutbounds = nativeConfigs.last['outbounds'] as List;
+      expect(normalOutbounds.any((item) => item['tag'] == 'quiet-handover-block'), isFalse);
       expect(starts, 0, reason: 'must not start a second VPN service');
       expect(stops, 0, reason: 'must not stop the existing VPN service');
-      expect(probes, 2, reason: 'new TUN session must receive its own HTTPS proof');
+      expect(probes, 1, reason: 'normal probe is not run while the gate is active');
       expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
+      expect(events.last.message, contains('Новый сервер проверен'));
     } finally {
       await subscription.cancel();
       await engine.dispose();
