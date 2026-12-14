@@ -1334,7 +1334,7 @@ class VpnViewModel extends ChangeNotifier {
       final context=await _network();
       if (!live() || context.ambiguous || context.type=='offline') return;
       if (_reserveNetwork!=null && !_reserveNetwork!.sameConnection(context)) {
-        _reserve=null; _reserveTime=null; _handoverPolicy.resetEvidence();
+        _reserve=null; _reserveTime=null; _reserveAttempt=null; _handoverPolicy.resetEvidence();
       }
       _reserveNetwork=context;
       final metered=context.metered!=false;
@@ -1374,7 +1374,7 @@ class VpnViewModel extends ChangeNotifier {
       if (candidate==null || time==null) { reserveStatus='Подходящий резерв не найден; текущий VPN сохранён'; return; }
       final fresh = _reserveNow().difference(time) < const Duration(minutes: 2);
       reserveStatus = fresh
-        ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; ожидает безопасного окна переключения'
+        ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; переключение возможно при преимуществе не менее 15%'
         : 'Резерв сохранён; замер устарел. При разрыве потребуется повторное подтверждение соединения';
       if (_idlePolicy.isIdle && _handoverPolicy.canSwitchIdle(profile:candidate.server.profile,speed:candidate.speed,current:currentSpeed,
           target:targetBytesPerSecond,measuredAt:time,now:_reserveNow()) && context.sameConnection(await _network()) && live()) {
