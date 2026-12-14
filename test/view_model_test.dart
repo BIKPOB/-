@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:quiet_vpn/core/network_access.dart';
 import 'package:quiet_vpn/core/traffic.dart';
 import 'package:quiet_vpn/core/smart_idle_policy.dart';
@@ -1186,15 +1187,26 @@ void main() {
       try {
         await vm.initialize();await vm.connect(null);await Future<void>.delayed(Duration.zero);
         vm.setReserveEnabled(true);
-        final expectedConnects=reject?3:2;
-        for(var i=0;i<500 && engine.connects<expectedConnects;i++) {
-          await Future<void>.delayed(const Duration(milliseconds:10));
+        if (Platform.isWindows) {
+          for(var i=0;i<500 && !vm.reserveStatus.contains('WFP');i++) {
+            await Future<void>.delayed(const Duration(milliseconds:10));
+          }
+          expect(engine.connects,1,reason:'Windows must not disconnect/reconnect without a packet gate');
+          expect(engine.disconnects,0);
+          expect(vm.state,ConnectionState.connected);
+          expect(vm.connectionVerified,true);
+          expect(vm.reserveStatus,contains('WFP'));
+        } else {
+          final expectedConnects=reject?3:2;
+          for(var i=0;i<500 && engine.connects<expectedConnects;i++) {
+            await Future<void>.delayed(const Duration(milliseconds:10));
+          }
+          expect(engine.connects,expectedConnects,reason:'idle monitor should trigger a candidate check');
+          expect(engine.disconnects,reject?2:1);
+          expect(vm.state,ConnectionState.connected);
+          expect(vm.connectionVerified,true);
+          expect(vm.reserveStatus,contains(reject?'Возврат подтверждён':'Переход подтверждён'));
         }
-        expect(engine.connects,expectedConnects,reason:'idle monitor should trigger a candidate check');
-        expect(engine.disconnects,reject?2:1);
-        expect(vm.state,ConnectionState.connected);
-        expect(vm.connectionVerified,true);
-        expect(vm.reserveStatus,contains(reject?'Возврат подтверждён':'Переход подтверждён'));
         await vm.disconnect();
       } finally {vm.dispose();await engine.dispose();}
     });
