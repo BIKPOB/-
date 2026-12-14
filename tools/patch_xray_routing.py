@@ -152,6 +152,25 @@ assert 'public synchronized boolean switchCore' in manager.read_text()
 
 service = java/'services/V2rayVPNService.java'
 s = service.read_text()
+if 'AppConfigs.V2RAY_CONFIG = v2rayConfig;' not in s:
+    old_start = '''            if (v2rayConfig == null) {
+                Log.w("V2rayVPNService", "V2RAY_CONFIG is null, cannot start service");
+                this.onDestroy();
+                return START_NOT_STICKY;
+            }
+            if (V2rayCoreManager.getInstance().isV2rayCoreRunning()) {'''
+    new_start = '''            if (v2rayConfig == null) {
+                Log.w("V2rayVPNService", "V2RAY_CONFIG is null, cannot start service");
+                this.onDestroy();
+                return START_NOT_STICKY;
+            }
+            // This service runs in :RunSoLibV2RayDaemon; keep its own previous config for rollback.
+            AppConfigs.V2RAY_CONFIG = v2rayConfig;
+            if (V2rayCoreManager.getInstance().isV2rayCoreRunning()) {'''
+    assert s.count(old_start) == 1
+    s = s.replace(old_start, new_start)
+    service.write_text(s)
+s = service.read_text()
 if 'SWITCH_SERVICE' not in s:
     old = '''        } else if (startCommand.equals(AppConfigs.V2RAY_SERVICE_COMMANDS.MEASURE_DELAY)) {'''
     new = '''        } else if (startCommand.equals(AppConfigs.V2RAY_SERVICE_COMMANDS.SWITCH_SERVICE)) {
