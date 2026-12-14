@@ -31,6 +31,31 @@ void main() {
         start.add(const Duration(seconds: 46))), isTrue);
   });
 
+  test('resume traffic gate stays armed through baseline and exits on first packet', () {
+    final policy = SmartIdlePolicy();
+    final start = DateTime.utc(2026, 12, 14);
+    policy.armTrafficGate(start);
+    expect(policy.isIdle, isTrue);
+
+    expect(policy.observe(const TrafficCounters(5000, 3000),
+        start.add(const Duration(seconds: 1)), strictActivity: true), isTrue,
+        reason: 'the first sample establishes a baseline after the probe');
+    expect(policy.observe(const TrafficCounters(5000, 3000),
+        start.add(const Duration(seconds: 2)), strictActivity: true), isTrue);
+    expect(policy.observe(const TrafficCounters(5001, 3000),
+        start.add(const Duration(seconds: 3)), strictActivity: true), isFalse,
+        reason: 'any new TUN byte means an application is trying to use the VPN');
+    expect(policy.isIdle, isFalse);
+  });
+
+  test('missing counters keep an armed traffic gate closed', () {
+    final policy = SmartIdlePolicy();
+    policy.armTrafficGate(DateTime.utc(2026, 12, 14));
+    expect(policy.observe(null, DateTime.utc(2026, 12, 14, 0, 0, 5),
+        strictActivity: true), isTrue);
+    expect(policy.isIdle, isTrue);
+  });
+
   test('missing or reset counters fail closed instead of claiming idle', () {
     final policy = SmartIdlePolicy();
     final start = DateTime.utc(2026, 12, 14);
