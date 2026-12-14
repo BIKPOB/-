@@ -220,7 +220,7 @@ class DesktopSpeedEngine extends MeasuredEngine implements DesktopCapabilities {
   @override Future<NetworkContext> readNetwork() async => const NetworkContext(type: 'ethernet');
   @override Future<String> diagnostics() async => '';
   @override Future<Map<String, dynamic>> probeTunnel() async =>
-    {'delay': 100, 'quality': true, 'bytesPerSecond': currentSpeed};
+    {'delay': 100, 'quality': true, 'httpsVerified': true, 'bytesPerSecond': currentSpeed};
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
     connects++; chosen.add(server.host);
     currentSpeed = server.host == '1.1.1.1' ? 900000 : server.host == '9.9.9.9' ? 300000 : 200000;
