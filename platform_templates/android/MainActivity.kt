@@ -41,13 +41,35 @@ class MainActivity : FlutterActivity() {
                         }
                         "stop" -> {
                             SearchSessionService.clearRequested()
-                            stopService(Intent(applicationContext, SearchSessionService::class.java))
+                            applicationContext.startService(Intent(applicationContext, SearchSessionService::class.java)
+                                .setAction(SearchSessionService.ACTION_SEARCH_STOP))
                             result.success(null)
                         }
                         else -> result.notImplemented()
                     }
                 } catch (e: Exception) {
                     result.error("SEARCH_SESSION", "Не удалось запустить фоновый ИИ-подбор: ${e.javaClass.simpleName}", null)
+                }
+            }
+        io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/smart-idle")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "start" -> {
+                            val intent = Intent(applicationContext, SearchSessionService::class.java)
+                                .setAction(SearchSessionService.ACTION_IDLE_START)
+                            androidx.core.content.ContextCompat.startForegroundService(applicationContext, intent)
+                            result.success(null)
+                        }
+                        "stop" -> {
+                            applicationContext.startService(Intent(applicationContext, SearchSessionService::class.java)
+                                .setAction(SearchSessionService.ACTION_IDLE_STOP))
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("SMART_IDLE_SERVICE", "Не удалось изменить фоновый режим Smart Idle: ${e.javaClass.simpleName}", null)
                 }
             }
         io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/candidate-lab")
@@ -261,7 +283,7 @@ class MainActivity : FlutterActivity() {
         if (::wg.isInitialized) wg.detach()
         // Swiping the task away destroys this Activity, not the user's active
         // foreground search. Do not close its candidates or worker queues.
-        if (!SearchSessionService.isRequested()) {
+        if (!SearchSessionService.keepsEngineAlive()) {
             // The engine survives this Activity: keep its existing EventChannel
             // listener, or WireGuard status events are lost when the user returns.
             ProxyProbe.cancel(); probeWorker.shutdownNow()
