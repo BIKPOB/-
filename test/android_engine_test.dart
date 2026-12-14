@@ -106,7 +106,7 @@ void main() {
       expect(probes, 1, reason: 'normal probe is not run while the gate is active');
       for (var i = 0; i < 40 &&
           !events.any((e) => e.state == ConnectionState.connected &&
-              e.message.contains('трафик ожидает активности')); i++) {
+              (e.message ?? '').contains('трафик ожидает активности')); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
