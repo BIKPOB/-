@@ -63,6 +63,7 @@ class VpnViewModel extends ChangeNotifier {
   bool _quickDraining = false, _quickAutoSearch = false;
   StreamSubscription<void>? _searchCancelSubscription;
   StreamSubscription<void>? _smartIdleStopSubscription;
+  bool _smartIdleKeepAliveState = false;
   final Future<String> Function()? _networkReader;
   final VpnEngine engine;
   final ProfileStore store;
@@ -1298,9 +1299,11 @@ class VpnViewModel extends ChangeNotifier {
   DateTime? _reserveTime, _reserveAttempt;
   NetworkContext? _reserveNetwork;
   void _syncSmartIdleKeepAlive(bool enabled) {
-    if (engine is! SmartIdleControlHost) return;
+    if (engine is! SmartIdleControlHost || _smartIdleKeepAliveState == enabled) return;
+    _smartIdleKeepAliveState = enabled;
     unawaited((engine as SmartIdleControlHost).setSmartIdleMonitoring(enabled)
       .catchError((Object error) {
+        if (enabled) _smartIdleKeepAliveState = false;
         if (enabled && reserveEnabled && state == ConnectionState.connected && !_disposed) {
           reserveEnabled = false;
           _cancelReserve();
