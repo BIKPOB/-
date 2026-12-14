@@ -97,10 +97,11 @@ wake lock and time limit.
 ## Important handover limitation
 
 The Android Xray path retains the native TUN interface across core swaps and
-blackholes ordinary TUN traffic until a quick HTTPS probe succeeds. Packets may
-still be dropped while the new core starts, and existing TCP sessions may break
-when the remote endpoint changes. This is not a promise of lossless session
-migration. Windows continues to rely on the existing Xray WFP leak-block
+keeps ordinary TUN traffic on a blackhole route throughout idle. On the first
+packet after user activity resumes, it runs another quick HTTPS probe before
+installing the normal routing config. That first packet may be dropped and
+retried; existing TCP sessions may break when the remote endpoint changes.
+This is not a promise of lossless session migration. Windows continues to rely on the existing Xray WFP leak-block
 mechanism while its process is restarted; that path requires separate native
 Windows validation before it can be described as an equivalent continuous
 gate. WireGuard/AmneziaWG does not yet have an in-place handover.
