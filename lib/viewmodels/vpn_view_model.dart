@@ -1438,7 +1438,7 @@ class VpnViewModel extends ChangeNotifier {
       // Windows currently has no WFP-backed packet gate. Keep the verified
       // reserve for diagnostics/recovery, but never perform an unattended
       // disconnect/reconnect handover that could expose app traffic physically.
-      if (engine is DesktopCapabilities && engine is! TrafficGateHost) {
+      if (Platform.isWindows && engine is DesktopCapabilities && engine is! TrafficGateHost) {
         reserveStatus = fresh
           ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; автопереключение Windows ожидает защиту WFP'
           : 'Резерв сохранён; автопереключение Windows ожидает защиту WFP';
