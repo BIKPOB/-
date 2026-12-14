@@ -1484,6 +1484,7 @@ class VpnViewModel extends ChangeNotifier {
         _reserveTimer?.cancel(); _reserveTimer=null;
         if (_reserveBusy && !_handoverInProgress) {
           unawaited(_reserveLab?.cancel().catchError((Object _) {}));
+          if (_reserve == null) _reserveAttempt = null;
           reserveStatus='Пользовательский трафик возобновился; поиск альтернатив остановлен';
         }
       }
