@@ -1349,10 +1349,18 @@ class VpnViewModel extends ChangeNotifier {
         reserveStatus='Проверка запасного сервера; текущий VPN остаётся включён'; _notify();
         final catalog=await _catalogLoader();
         if (!live()) return;
+        final rankAt=_reserveNow();
         final candidates=PublicCatalog.diverse([..._imports,...catalog.servers].where((s)=>
           s.protocol!='wireguard' && s.profile!=activeServer?.profile &&
-          _handoverPolicy.eligible(s.profile,_reserveNow()) &&
-          (!_desktop || s.protocol!='vless' || ConnectionStrategy.protectedVless(s))).toList());
+          _handoverPolicy.eligible(s.profile,rankAt) &&
+          (!_desktop || s.protocol!='vless' || ConnectionStrategy.protectedVless(s))).toList())
+          ..sort((a,b) {
+            final aWorked=_selector.workedBefore(a,context,now:rankAt);
+            final bWorked=_selector.workedBefore(b,context,now:rankAt);
+            if (aWorked!=bWorked) return aWorked ? -1 : 1;
+            return _selector.experienceScore(b,context,now:rankAt)
+                .compareTo(_selector.experienceScore(a,context,now:rankAt));
+          });
         if (candidates.isNotEmpty) {
           final start=_reserveCursor%candidates.length;
           final batch=[...candidates.skip(start),...candidates.take(start)].take(3).toList();
@@ -1365,6 +1373,16 @@ class VpnViewModel extends ChangeNotifier {
               return live() && !current.ambiguous && context.sameConnection(current);
             },status:(_){});
           if (!live()) return;
+          for (final result in results) {
+            if (result.usable) {
+              await _remember(result.server,context,result.latencyMs,'proxy_verified',
+                speed:result.speed,
+                reward:.2+.8*(result.speed/(result.speed+targetBytesPerSecond))*result.consistency);
+            } else if (result.error?.startsWith('HTTPS через прокси:')==true) {
+              await _remember(result.server,context,null,'proxy_unconfirmed',
+                evidence:FeatureStats.failureEvidence(result.error));
+            }
+          }
           final good=results.where((r)=>r.usable && r.speed>=targetBytesPerSecond).toList();
           _reserve=good.isEmpty?null:good.first; _reserveTime=_reserveNow(); _reserveNetwork=context;
         }
