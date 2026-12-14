@@ -1282,9 +1282,9 @@ class VpnViewModel extends ChangeNotifier {
   final CandidateLab Function(ReserveCandidateHost)? _reserveLabFactory;
   final DateTime Function() _reserveNow;
   Future<void> checkReserve() => _watchReserve(force: true);
-  // Smart Idle is enabled by default for supported Xray tunnels; users can opt out.
-  bool reserveEnabled = true;
-  String reserveStatus = 'Ожидание простоя VPN-туннеля';
+  // Opt-in: retain the existing reserve toggle until native packet gating is available.
+  bool reserveEnabled = false;
+  String reserveStatus = 'Автоматический поиск резерва выключен';
   final _handoverPolicy = HandoverPolicy();
   Timer? _reserveTimer;
   CandidateLab? _reserveLab;
