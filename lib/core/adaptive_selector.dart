@@ -286,11 +286,11 @@ class AdaptiveSelector {
       final entries = j['journal'];
       if (entries is List && entries.length <= journalLimit) {
         for (final entry in entries) {
-          if (entry is! Map || entry.keys.any((key) => key is! String)) continue;
+          if (entry is! Map || entry.keys.any((key) => key is! String)) { continue; }
           final row = Map<String, dynamic>.from(entry);
           if (row['time'] is! String || DateTime.tryParse(row['time'] as String) == null ||
               row['profile'] is! String || row['network'] is! String ||
-              row['protocol'] is! String || row['outcome'] is! String) continue;
+              row['protocol'] is! String || row['outcome'] is! String) { continue; }
           var valid = true;
           for (final field in ['bytesPerSecond', 'verifiedLatencyMs']) {
             final value = row[field];
@@ -303,14 +303,14 @@ class AdaptiveSelector {
       if (proofs is Map && proofs.length <= provenLimit) {
         for (final entry in proofs.entries) {
           if (entry.key is! String || (entry.key as String).length != 64 ||
-              entry.value is! List || (entry.value as List).length > 3) continue;
+              entry.value is! List || (entry.value as List).length > 3) { continue; }
           final items = <Map<String, dynamic>>[];
           for (final row in entry.value as List) {
-            if (row is! Map) continue;
+            if (row is! Map) { continue; }
             final parsedRow = Map<String, dynamic>.from(row);
             if (parsedRow['networkKey'] is! String || parsedRow['time'] is! String ||
                 parsedRow['network'] is! String ||
-                DateTime.tryParse(parsedRow['time'] as String) == null) continue;
+                DateTime.tryParse(parsedRow['time'] as String) == null) { continue; }
             items.add(parsedRow);
           }
           if (items.isNotEmpty) selector.proven[entry.key as String] = items;
