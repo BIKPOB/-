@@ -32,15 +32,20 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
 - On Android VLESS/Shadowsocks, the existing native `VpnService` TUN file
   descriptor is retained while the Xray core is stopped and restarted. The
   shutdown callback is explicitly prevented from closing the TUN.
-- The candidate first starts with a temporary Xray routing gate: DNS on ports 53/853 and the two
-  HTTPS 204 probe hosts are allowed; every other packet arriving from the TUN
-  is sent to a blackhole outbound. Thus application payload cannot use the
-  candidate before the quick HTTPS probe succeeds.
-- After the probe succeeds, Quiet VPN installs the normal candidate config on
-  the same TUN descriptor and only then reports the handover complete. If the
-  candidate core or probe fails, the previous profile is attempted on that same
-  TUN. If recovery also fails, the gate remains fail-closed until normal VPN
-  disconnect/reconnect cleanup.
+- The candidate first starts with a temporary Xray routing gate: DNS on
+  ports 53/853 and the two HTTPS 204 probe hosts are allowed; every other TUN
+  packet is sent to the blackhole outbound tagged `block`.
+- An initial quick HTTPS probe verifies the candidate, but the gate stays
+  active while the user is idle. Xray's traffic monitor counts bytes on the
+  `block` outbound. When the first real TUN packet arrives, Quiet VPN runs a
+  second quick HTTPS probe through the actual VPN Network. Only after that
+  succeeds is the normal candidate config installed on the same TUN descriptor
+  and application traffic released. The first application packet may be
+  dropped and retried.
+- If either probe or the normal-config commit fails, the gate stays closed and
+  Quiet VPN retries. A failed candidate handover attempts the previous profile
+  on the same TUN. If recovery also fails, the gate remains fail-closed until
+  normal VPN disconnect/reconnect cleanup.
 - Packets during the short core restart remain inside the VPN interface and may
   queue or drop; they are not intentionally rerouted to the physical interface.
   Existing TCP sessions are not migrated when the remote endpoint changes.
@@ -76,16 +81,20 @@ for Windows.
    `V2rayCoreManager.switchCore`. The manager stops the old Xray loop while
    suppressing the normal shutdown callback that would close the VPN service.
 4. The new Xray core starts against the same TUN descriptor with a temporary
-   routing gate: only DNS on ports 53/853 and the two HTTPS 204 probe destinations are allowed;
-   all other TUN-originated application packets hit a blackhole outbound.
-5. Flutter runs the quick HTTPS probe through the actual VPN Network. If it
-   succeeds, Flutter sends the normal candidate config as a second native swap
-   on the same TUN descriptor. Only after that swap succeeds is application
-   traffic released.
-6. If the candidate core, HTTPS probe, or normal-config commit fails, the
-   native manager restores its previous config where possible and Flutter
-   attempts the previous profile. A failed recovery leaves the TUN gate closed
-   until normal disconnect cleanup.
+   routing gate: only DNS and the two HTTPS 204 probe destinations are allowed;
+   all other TUN-originated application packets hit the `block` blackhole.
+5. Flutter runs an initial quick HTTPS probe through the actual VPN Network.
+   On success, it keeps the gate active while the user is idle and stores the
+   normal candidate config without installing it.
+6. The first subsequent TUN traffic delta on the `block` outbound indicates
+   user demand. Flutter runs a second quick HTTPS probe while application
+   packets remain blackholed. Only then does it install the normal candidate
+   config on the same TUN descriptor and release application traffic.
+7. If either probe or the normal-config commit fails, the gate remains closed
+   and the check is retried. If the candidate core itself fails, the native
+   manager restores its previous config where possible and Flutter attempts
+   the previous profile. A failed recovery leaves the TUN gate closed until
+   normal disconnect cleanup.
 
 The Android foreground keep-alive service is active only while Smart Idle is
 enabled on a supported Xray connection. It keeps the Flutter process and
