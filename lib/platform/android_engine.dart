@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../core/models.dart';
@@ -8,7 +9,7 @@ import 'vpn_engine.dart';
 import 'candidate_host.dart';
 
 class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
-    QuickProbeSupport, SearchSessionHost, SearchCancelHost, NativeHandoverHost, SmartIdleControlHost {
+    QuickProbeSupport, SearchSessionHost, SearchCancelHost, NativeHandoverHost, SmartIdleControlHost, TrafficGateHost {
   static const _wg = MethodChannel('quietvpn/wg');
   static const _xray = MethodChannel('flutter_v2ray_client');
   static const _stage = MethodChannel('quietvpn/xray-state');
@@ -160,9 +161,9 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   String _handoverGateConfig(String normalConfig) {
     final root = jsonDecode(normalConfig) as Map<String, dynamic>;
     final outbounds = root['outbounds'] as List<dynamic>;
-    if (!outbounds.any((item) => item is Map && item['tag'] == 'quiet-handover-block')) {
+    if (!outbounds.any((item) => item is Map && item['tag'] == 'block')) {
       outbounds.add({
-        'tag': 'quiet-handover-block',
+        'tag': 'block',
         'protocol': 'blackhole',
         'settings': <String, dynamic>{},
       });
@@ -193,21 +194,21 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
       {
         'type': 'field',
         'inboundTag': ['tun'],
-        'outboundTag': 'quiet-handover-block',
+        'outboundTag': 'block',
       },
     ]);
     return jsonEncode(root);
   }
 
-  /// Swap only the Xray core config; the native VpnService TUN fd stays open.
-  /// During the short core restart packets remain in TUN or are dropped, never
-  /// falling back to the physical network.
+  /// Prepare a verified candidate behind a fail-closed TUN gate. The normal
+  /// config is held until the first user packet arrives and passes a fresh probe.
   @override Future<void> switchTunnel(VpnServer server) async {
     if (_stopping || _disposed || _active == 'wireguard' ||
         !{'vless', 'shadowsocks'}.contains(server.protocol) ||
         (_xrayState != 'CONNECTED' && !_handoverGateActive)) {
       throw StateError('Безразрывная смена доступна только для активного Xray VPN');
     }
+    final wasGateActive = _handoverGateActive;
     await _stage.invokeMethod<void>('cancelProbe')
         .timeout(const Duration(seconds: 3));
     final token = ++_epoch;
@@ -235,9 +236,8 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         'bypass_subnets': null,
       };
 
-      // Phase 1: bring up the candidate with a native Xray routing gate.
-      // Only TunnelProbe's two HTTPS endpoints and DNS (53/853) are permitted; all
-      // other application packets stay inside TUN and hit blackhole.
+      // Keep all ordinary TUN packets on the block outbound. Only the HTTPS
+      // proof endpoints and DNS are allowed while the candidate is gated.
       _handoverGateActive = true;
       _emit(ConnectionState.connecting, 'Проверка нового сервера в изолированном VPN-туннеле');
       await _nativeHandover.invokeMethod<void>('switchXray', {
@@ -257,28 +257,25 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
             '${probe?['detail'] ?? 'нет ответа'}');
       }
 
-      // Phase 2: verification succeeded. Remove the gate on the same TUN fd.
-      // If this second swap fails, native code restores the gate config and
-      // the view model attempts the previous server before releasing traffic.
-      await _nativeHandover.invokeMethod<void>('switchXray', {
-        ...args,
-        'config': normalConfig,
-      }).timeout(const Duration(seconds: 30));
-      if (token != _epoch || _stopping) return;
+      // Keep the gate in place after this first proof. The view model releases
+      // it only when TUN counters show that a real app packet is waiting.
+      _pendingNormalConfig = normalConfig;
+      _pendingHandoverArgs = args;
       _xrayState = 'CONNECTED';
-      _handoverGateActive = false;
       _verified = true;
       _starting = false;
       _emit(ConnectionState.connected,
-          'Новый сервер проверен через системный VPN · $delay мс',
+          'Сервер проверен · ${delay} мс · трафик ожидает активности пользователя',
           false, null, true, delay);
-      if (_quickProbe) unawaited(_measureSpeedAfterQuick(token));
     } catch (error) {
       if (token == _epoch) {
         _starting = false;
-        // A native rejection means switchCore restored the previous config;
-        // clear the gate only when the service confirms that core is connected.
-        if (!gateStarted && error is PlatformException &&
+        if (gateStarted) {
+          // The new core is gated but its probe failed. Never retain a
+          // normal-config release token for an unverified candidate.
+          _pendingNormalConfig = null;
+          _pendingHandoverArgs = null;
+        } else if (!wasGateActive && error is PlatformException &&
             (error.code == 'HANDOVER_FAILED' || error.code == 'HANDOVER_START')) {
           try {
             final stage = await _stage.invokeMethod<String>('stage')
@@ -286,13 +283,13 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
             if (stage == 'CONNECTED') {
               _xrayState = 'CONNECTED';
               _handoverGateActive = false;
+              _pendingNormalConfig = null;
+              _pendingHandoverArgs = null;
             } else if (stage == 'DISCONNECTED') {
               _xrayState = 'DISCONNECTED';
             }
           } catch (_) { }
         } else {
-          // Keep event-driven checks suppressed while the gate may still be
-          // active. The view model will attempt the previous profile on this TUN.
           try {
             final stage = await _stage.invokeMethod<String>('stage')
                 .timeout(const Duration(seconds: 2));
@@ -302,6 +299,46 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         }
       }
       rethrow;
+    }
+  }
+
+  @override Future<void> releaseTrafficGate() async {
+    final normalConfig = _pendingNormalConfig;
+    final args = _pendingHandoverArgs;
+    if (!_handoverGateActive || normalConfig == null || args == null ||
+        _stopping || _disposed) return;
+    final token = ++_epoch;
+    _starting = true;
+    try {
+      // Re-check on actual user resume while ordinary app packets are still
+      // blackholed. Only a successful VPN-bound HTTPS probe releases the gate.
+      final probe = await _stage.invokeMapMethod<String, dynamic>(
+          'tunnelProbe', {'quick': true}).timeout(const Duration(seconds: 10));
+      final delay = (probe?['delay'] as num?)?.toInt();
+      if (delay == null || delay < 0 || probe?['httpsVerified'] != true) {
+        throw StateError('Проверка VPN при возобновлении активности не пройдена: '
+            '${probe?['detail'] ?? 'нет ответа'}');
+      }
+      await _nativeHandover.invokeMethod<void>('switchXray', {
+        ...args,
+        'config': normalConfig,
+      }).timeout(const Duration(seconds: 30));
+      if (token != _epoch || _stopping) return;
+      final stage = await _stage.invokeMethod<String>('stage')
+          .timeout(const Duration(seconds: 2));
+      if (stage != 'CONNECTED') throw StateError('Xray не подтвердил готовность после снятия gate');
+      _xrayState = 'CONNECTED';
+      _handoverGateActive = false;
+      _pendingNormalConfig = null;
+      _pendingHandoverArgs = null;
+      _verified = true;
+      _starting = false;
+      _emit(ConnectionState.connected,
+          'Трафик разблокирован после повторной HTTPS-проверки · ${delay} мс',
+          false, null, true, delay);
+    } catch (_) {
+      if (token == _epoch) _starting = false;
+      rethrow; // Keep the gate and pending config: fail closed, retry later.
     }
   }
 
@@ -332,7 +369,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     if (token != _epoch) await _xray.invokeMethod<void>('stopV2Ray');
   }
   @override Future<void> disconnect() async {
-    _stopping = true; _starting = false; _handoverGateActive = false; _epoch++; _verified = false;
+    _stopping = true; _starting = false; _handoverGateActive = false; _pendingNormalConfig = null; _pendingHandoverArgs = null; _epoch++; _verified = false;
     try {
       // Do not let an unrelated candidate-lab shutdown or stalled diagnostic
       // RPC block the actual system VPN stop button.
