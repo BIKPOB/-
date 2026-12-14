@@ -36,9 +36,11 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
   ports 53/853 and the two HTTPS 204 probe hosts are allowed; every other TUN
   packet is sent to the blackhole outbound tagged `block`.
 - An initial quick HTTPS probe verifies the candidate, but the gate stays
-  active while the user is idle. Xray's traffic monitor counts bytes on the
-  `block` outbound. When the first real TUN packet arrives, Quiet VPN runs a
-  second quick HTTPS probe through the actual VPN Network. Only after that
+  active while the user is idle. the existing VPN engine exposes cumulative TUN traffic counters. Any new TUN
+  byte after the gate baseline is treated as demand (including small background
+  packets, so this is a conservative activity signal rather than foreground-app
+  detection). Quiet VPN then runs a second quick HTTPS probe through the actual
+  VPN Network. Only after that
   succeeds is the normal candidate config installed on the same TUN descriptor
   and application traffic released. The first application packet may be
   dropped and retried.
@@ -87,7 +89,7 @@ retained-TUN mechanism is not claimed for Windows.
 5. Flutter runs an initial quick HTTPS probe through the actual VPN Network.
    On success, it keeps the gate active while the user is idle and stores the
    normal candidate config without installing it.
-6. The first subsequent TUN traffic delta on the `block` outbound indicates
+6. The first subsequent TUN traffic delta indicates
    user demand. Flutter runs a second quick HTTPS probe while application
    packets remain blackholed. Only then does it install the normal candidate
    config on the same TUN descriptor and release application traffic.
