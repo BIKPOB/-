@@ -30,7 +30,7 @@ void main() {
     expect(weak.features.every((v) => v.isFinite && v >= -1 && v <= 1), isTrue);
   });
   test('old binary labels are not imported into the measured-quality model', () {
-    final old = {'hidden': List.generate(6, (_) => List.filled(19, .1)),
+    final old = {'version': 2, 'hidden': List.generate(6, (_) => List.filled(19, .1)),
       'output': List.filled(7, .2), 'history': <String, dynamic>{}, 'samples': 3};
     final fresh = AdaptiveSelector.decode(jsonEncode(old));
     expect(fresh.samples, 0);
