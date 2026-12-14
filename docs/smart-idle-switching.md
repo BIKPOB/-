@@ -16,7 +16,9 @@ replace the normal AI selector or the VPN engines.
   resumes during candidate testing, the candidate lab is cancelled and the
   active tunnel is kept.
 - Candidate checks use the existing independently bound physical route and
-  leave the active tunnel running during the search.
+  leave the active tunnel running during the search. Candidate order uses the
+  local per-network success history; HTTPS/speed outcomes are added to the
+  existing learning journal without treating proxy-only checks as confirmed TUN sessions.
 - At most three VLESS/Shadowsocks profiles are tested in a batch. WireGuard is
   deliberately excluded because the current reserve host does not implement
   a parallel WireGuard candidate engine.
