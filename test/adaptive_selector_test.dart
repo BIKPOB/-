@@ -188,19 +188,18 @@ void main() {
   });
   test('online training increases confidence for success and decreases it for failure', () {
     final good = AdaptiveSelector(), bad = AdaptiveSelector();
-    final features = good.features(server, 'wifi', 100);
-    final initial = good.predict(features);
+    final initial = good.score(server, 'wifi', 100);
     for (var i = 0; i < 20; i++) {
       good.observe(server, 'wifi', 100, success: true);
       bad.observe(server, 'wifi', 100, success: false);
     }
-    expect(good.predict(features), greaterThan(initial));
-    expect(bad.predict(features), lessThan(initial));
+    expect(good.score(server, 'wifi', 100), greaterThan(initial));
+    expect(bad.score(server, 'wifi', 100), lessThan(initial));
     expect(good.samples, 20);
   });
   test('history is separated by network and round-trips without profile secrets', () {
     final model = AdaptiveSelector()..observe(server, 'wifi', 50, success: true);
-    expect(model.features(server, 'wifi', 50)[6], greaterThan(model.features(server, 'mobile', 50)[6]));
+    expect(model.score(server, 'wifi', 50), greaterThan(model.score(server, 'mobile', 50)));
     final saved = model.encode();
     expect(saved, isNot(contains('secret-profile')));
     expect(saved, isNot(contains('example.com')));
