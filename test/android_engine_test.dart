@@ -79,6 +79,7 @@ void main() {
       expect(gateOutbounds.any((item) => item['tag'] == 'quiet-handover-block'), isTrue);
       final gateRules = (nativeConfigs.first['routing'] as Map)['rules'] as List;
       expect(gateRules.first['domain'], contains('full:www.gstatic.com'));
+      expect(gateRules.any((rule) => rule['port'] == '853' && rule['outboundTag'] == 'proxy'), isTrue);
       final normalOutbounds = nativeConfigs.last['outbounds'] as List;
       expect(normalOutbounds.any((item) => item['tag'] == 'quiet-handover-block'), isFalse);
       expect(starts, 0, reason: 'must not start a second VPN service');
