@@ -1430,7 +1430,7 @@ class VpnViewModel extends ChangeNotifier {
             try {
               await (engine as NativeHandoverHost).switchTunnel(server);
               final handoverDeadline=DateTime.now().add(const Duration(seconds:35));
-              while (allowed() && (state==ConnectionState.connecting || !internetVerified) &&
+              while (allowed() && state==ConnectionState.connecting &&
                   DateTime.now().isBefore(handoverDeadline)) {
                 await Future<void>.delayed(const Duration(milliseconds:200));
               }
