@@ -104,6 +104,11 @@ void main() {
       expect(starts, 0, reason: 'must not start a second VPN service');
       expect(stops, 0, reason: 'must not stop the existing VPN service');
       expect(probes, 1, reason: 'normal probe is not run while the gate is active');
+      for (var i = 0; i < 40 &&
+          !events.any((e) => e.state == ConnectionState.connected &&
+              e.message.contains('трафик ожидает активности')); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
       expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
       expect(events.last.message, contains('трафик ожидает активности'));
       await expectLater(engine.releaseTrafficGate(), throwsA(isA<StateError>()));
