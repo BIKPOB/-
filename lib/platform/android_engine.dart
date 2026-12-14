@@ -32,6 +32,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
       _starting = false, _quickProbe = false;
   bool _handoverGateActive = false;
   String? _pendingNormalConfig;
+  String? _pendingGateConfig;
   Map<String, dynamic>? _pendingHandoverArgs;
   @override bool get trafficGateActive => _handoverGateActive;
   int _epoch = 0;
@@ -253,6 +254,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         'config': gateConfig,
       }).timeout(const Duration(seconds: 30));
       gateStarted = true;
+      _pendingGateConfig = gateConfig;
       if (token != _epoch || _stopping) return;
       _xrayState = 'CONNECTED';
 
@@ -283,6 +285,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
           // normal-config release token for an unverified candidate.
           _pendingNormalConfig = null;
           _pendingHandoverArgs = null;
+          _pendingGateConfig = null;
         } else if (!wasGateActive && error is PlatformException &&
             (error.code == 'HANDOVER_FAILED' || error.code == 'HANDOVER_START')) {
           try {
@@ -319,6 +322,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     }
     final token = ++_epoch;
     _starting = true;
+    var normalSwitchAttempted = false;
     try {
       // Re-check on actual user resume while ordinary app packets are still
       // blackholed. Only a successful VPN-bound HTTPS probe releases the gate.
@@ -329,6 +333,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         throw StateError('Проверка VPN при возобновлении активности не пройдена: '
             '${probe?['detail'] ?? 'нет ответа'}');
       }
+      normalSwitchAttempted = true;
       await _nativeHandover.invokeMethod<void>('switchXray', {
         ...args,
         'config': normalConfig,
@@ -340,6 +345,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
       _xrayState = 'CONNECTED';
       _handoverGateActive = false;
       _pendingNormalConfig = null;
+      _pendingGateConfig = null;
       _pendingHandoverArgs = null;
       _verified = true;
       _starting = false;
@@ -347,8 +353,30 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
           'Трафик разблокирован после повторной HTTPS-проверки · ${delay} мс',
           false, null, true, delay);
     } catch (_) {
-      if (token == _epoch) _starting = false;
-      rethrow; // Keep the gate and pending config: fail closed, retry later.
+      if (token == _epoch) {
+        // A platform timeout can be ambiguous: native Xray may have accepted
+        // the normal config even though the MethodChannel reply was lost.
+        // Reinstall the last known gate config before allowing another retry.
+        if (normalSwitchAttempted && _pendingGateConfig != null && !_stopping) {
+          try {
+            await _nativeHandover.invokeMethod<void>('switchXray', {
+              ...args,
+              'config': _pendingGateConfig,
+            }).timeout(const Duration(seconds: 30));
+            final restoredStage = await _stage.invokeMethod<String>('stage')
+                .timeout(const Duration(seconds: 2));
+            if (restoredStage != 'CONNECTED') {
+              throw StateError('Xray did not confirm gate restoration');
+            }
+          } catch (_) {
+            // Keep the logical gate asserted and refuse to report a healthy
+            // connection. A later retry or explicit disconnect is required.
+            _verified = false;
+          }
+        }
+        _starting = false;
+      }
+      rethrow; // Gate remains asserted; retry only after another proof.
     }
   }
 
@@ -379,7 +407,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     if (token != _epoch) await _xray.invokeMethod<void>('stopV2Ray');
   }
   @override Future<void> disconnect() async {
-    _stopping = true; _starting = false; _handoverGateActive = false; _pendingNormalConfig = null; _pendingHandoverArgs = null; _epoch++; _verified = false;
+    _stopping = true; _starting = false; _handoverGateActive = false; _pendingNormalConfig = null; _pendingGateConfig = null; _pendingHandoverArgs = null; _epoch++; _verified = false;
     try {
       // Do not let an unrelated candidate-lab shutdown or stalled diagnostic
       // RPC block the actual system VPN stop button.
