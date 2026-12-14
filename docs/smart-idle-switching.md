@@ -1,7 +1,8 @@
 # Smart Idle Switching
 
 This change extends the existing prepared-reserve implementation. It does not
-replace the normal AI selector or the VPN engines.
+replace the normal AI selector or the VPN engines. Smart Idle remains opt-in
+through the existing reserve toggle; it is not silently enabled on upgrade.
 
 ## Behaviour
 
