@@ -38,6 +38,36 @@ void main() {
     expect(p.eligible('reserve',now.add(const Duration(minutes:30))),true);
     p.resetEvidence(); expect(p.degraded(now.add(const Duration(hours:2))),false);
   });
+  test('idle handover requires a fresh material gain and obeys cooldown', () {
+    final p = HandoverPolicy();
+    final now = DateTime.utc(2026, 12, 14);
+    bool allowed({int speed = 600, int current = 500, DateTime? measuredAt,
+        DateTime? at}) => p.canSwitchIdle(
+      profile: 'idle-candidate',
+      speed: speed,
+      current: current,
+      target: 400,
+      measuredAt: measuredAt ?? now,
+      now: at ?? now,
+    );
+
+    expect(allowed(speed: 550), isFalse, reason: '10% is not a material gain');
+    expect(allowed(speed: 600), isTrue);
+    expect(allowed(measuredAt: now.subtract(const Duration(minutes: 2))), isFalse);
+    expect(allowed(speed: 600, current: 0), isFalse,
+        reason: 'unknown current speed needs a 25% margin over target');
+    expect(allowed(speed: 501, current: 0), isTrue);
+
+    p.beginSwitch(now);
+    expect(allowed(at: now.add(const Duration(minutes: 9))), isFalse);
+    expect(allowed(at: now.add(const Duration(minutes: 10))), isTrue);
+    p.beginSwitch(now.add(const Duration(minutes: 10)));
+    expect(allowed(at: now.add(const Duration(minutes: 20))), isFalse,
+        reason: 'maximum two handovers per hour');
+    p.failed('idle-candidate', now.add(const Duration(minutes: 20)));
+    expect(p.eligible('idle-candidate', now.add(const Duration(minutes: 49))), isFalse);
+  });
+
   test('failed traffic reservations cannot exceed the hourly payload cap', () {
     final p=HandoverPolicy(),now=DateTime.utc(2026,10,18);
     expect(p.reserveBytes(24*1048576,true,now),true);
