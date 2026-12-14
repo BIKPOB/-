@@ -820,6 +820,18 @@ class VpnViewModel extends ChangeNotifier {
           final sourceRank = sourceScore(b).compareTo(sourceScore(a));
           if (sourceRank != 0) return sourceRank;
         }
+        // Once the on-device model has real VPN-confirmed samples, let its
+        // network/protocol/latency prediction participate before generic
+        // property priors. A cold model must never steer the first searches.
+        if (adaptiveRankingEnabled && _selector.samples >= 3) {
+          final rightHealth = latency?[b.id], leftHealth = latency?[a.id];
+          final rightRtt = rightHealth != null && rightHealth.protocolVerified
+              ? rightHealth.milliseconds : null;
+          final leftRtt = leftHealth != null && leftHealth.protocolVerified
+              ? leftHealth.milliseconds : null;
+          final learnedModel = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
+          if (learnedModel != 0) return learnedModel;
+        }
         final experience = experienceOf(b).compareTo(experienceOf(a));
         if (experience != 0) return experience;
         final speed = speedOf(b).compareTo(speedOf(a));
