@@ -62,6 +62,7 @@ class VpnViewModel extends ChangeNotifier {
   final Future<PublicCatalogResult> Function() _quickCatalogLoader;
   bool _quickDraining = false, _quickAutoSearch = false;
   StreamSubscription<void>? _searchCancelSubscription;
+  StreamSubscription<void>? _smartIdleStopSubscription;
   final Future<String> Function()? _networkReader;
   final VpnEngine engine;
   final ProfileStore store;
@@ -1296,10 +1297,24 @@ class VpnViewModel extends ChangeNotifier {
   CandidateResult? _reserve;
   DateTime? _reserveTime, _reserveAttempt;
   NetworkContext? _reserveNetwork;
-  void setReserveEnabled(bool value) {
+  void _syncSmartIdleKeepAlive(bool enabled) {
+    if (engine is! SmartIdleControlHost) return;
+    unawaited((engine as SmartIdleControlHost).setSmartIdleMonitoring(enabled)
+      .catchError((Object error) {
+        if (enabled && reserveEnabled && state == ConnectionState.connected && !_disposed) {
+          reserveEnabled = false;
+          _cancelReserve();
+          reserveStatus = 'Android не запустил фоновую службу Smart Idle; автоматический поиск выключен';
+          _notify();
+          _scheduleTraffic();
+        }
+      }));
+  }
+  void setReserveEnabled(bool value, {bool syncService = true}) {
     reserveEnabled = value;
     _cancelReserve();
     reserveStatus = value ? 'Ожидание 20 секунд без пользовательского трафика' : 'Автоматический поиск резерва выключен';
+    if (syncService) _syncSmartIdleKeepAlive(value && state == ConnectionState.connected);
     _notify();
     _scheduleTraffic();
   }
@@ -1620,6 +1635,13 @@ class VpnViewModel extends ChangeNotifier {
           if (autoSelecting) unawaited(cancelAutoSelection());
         });
       }
+      if (engine is SmartIdleControlHost) {
+        _smartIdleStopSubscription = (engine as SmartIdleControlHost).smartIdleStopRequests.listen((_) {
+          setReserveEnabled(false, syncService:false);
+          reserveStatus = 'Умный простой выключен из уведомления';
+          _notify();
+        });
+      }
       await engine.initialize();
       try { networkContext = await _network(); } catch (_) { /* Metadata is optional. */ }
       ready = true;
@@ -1931,7 +1953,9 @@ class VpnViewModel extends ChangeNotifier {
           if (internetVerified && event.latencyMs != null &&
               event.latencyMs! >= 0) { _rememberVerifiedHealth(event.latencyMs!); }
           if (!autoSelecting && internetVerified) { _learnManualConnection(); }
-          _scheduleTraffic(); _scheduleBackgroundPreflight(); _notify();
+          _scheduleTraffic(); _scheduleBackgroundPreflight();
+          if (reserveEnabled) _syncSmartIdleKeepAlive(true);
+          _notify();
           // Windows already measured HTTPS through this VPN before emitting
           // connected. Reuse that proof; never run an expensive second probe.
           if (engine is DesktopCapabilities && event.latencyMs != null &&
@@ -1964,6 +1988,7 @@ class VpnViewModel extends ChangeNotifier {
         _nativeNeedsStop = false; activeServer = null;
         _connectionEpoch++; _connectTimeout?.cancel(); _connectTimeout = null;
         state = ConnectionState.disconnected; _clearConfirmation();
+        _syncSmartIdleKeepAlive(false);
         _notify();
       case ConnectionState.error:
         unawaited(_fail(event.message ?? 'Ошибка VPN'));
@@ -2152,6 +2177,8 @@ class VpnViewModel extends ChangeNotifier {
     monitor.cancel();
     unawaited(_subscription?.cancel());
     unawaited(_searchCancelSubscription?.cancel());
+    unawaited(_smartIdleStopSubscription?.cancel());
+    _syncSmartIdleKeepAlive(false);
     super.dispose();
   }
 }
