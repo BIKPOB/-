@@ -45,12 +45,13 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
 ## Platform notes
 
 Android and Windows already implement `TrafficSource` and the reserve
-candidate host. Android traffic observation is no longer stopped merely
-because the Activity is backgrounded; the VPN foreground service keeps the
-process important while the user is in a bypassed app. Android background
-execution still depends on the OS keeping the VPN service and app process
-alive. Windows continues observing the TUN interface while the window is
-minimized.
+candidate host. When Smart Idle is enabled on Android, a separate foreground
+service keeps the Flutter process and candidate workers alive while the
+Activity is backgrounded. It shows an ongoing notification with a stop action;
+unlike explicit AI search, idle monitoring does not hold a CPU wake lock.
+Android traffic observation therefore continues while the user is in a
+bypassed app. Windows continues observing the TUN interface while the window
+is minimized.
 
 The current reserve candidate engine is Xray-based and supports VLESS and
 Shadowsocks. Android uses a TUN-preserving native Xray core swap for these
