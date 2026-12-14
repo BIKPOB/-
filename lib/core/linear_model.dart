@@ -54,9 +54,8 @@ class LinearModel {
   Map<String, dynamic> toJson() => {
     'w': {
       for (final entry in _weights.entries)
-        if (entry.value.abs() > 1e-9) {
+        if (entry.value.abs() > 1e-9)
           '${entry.key}': [entry.value, _squares[entry.key] ?? 0.0],
-        }
     },
   };
 
