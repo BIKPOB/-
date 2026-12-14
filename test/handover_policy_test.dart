@@ -47,7 +47,7 @@ void main() {
       speed: speed,
       current: current,
       target: 400,
-      measuredAt: measuredAt ?? now,
+      measuredAt: measuredAt ?? at ?? now,
       now: at ?? now,
     );
 
