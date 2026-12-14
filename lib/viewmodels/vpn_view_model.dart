@@ -1565,7 +1565,9 @@ class VpnViewModel extends ChangeNotifier {
       _trafficGateRetryAt = null;
       _idlePolicy.reset();
       reserveStatus = 'Трафик разблокирован после повторной HTTPS-проверки';
-      if (!reserveEnabled) _syncSmartIdleKeepAlive(false);
+      if (!reserveEnabled) {
+        _syncSmartIdleKeepAlive(false);
+      }
     } catch (error) {
       _trafficGateRetryAt = _reserveNow().add(const Duration(seconds: 10));
       reserveStatus = 'HTTPS-проверка при возобновлении не пройдена; трафик остаётся заблокирован. Повтор через 10 секунд';
