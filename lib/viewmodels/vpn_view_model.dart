@@ -1435,6 +1435,15 @@ class VpnViewModel extends ChangeNotifier {
       reserveStatus = fresh
         ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; переключение возможно при преимуществе не менее 15%'
         : 'Резерв сохранён; замер устарел. При разрыве потребуется повторное подтверждение соединения';
+      // Windows currently has no WFP-backed packet gate. Keep the verified
+      // reserve for diagnostics/recovery, but never perform an unattended
+      // disconnect/reconnect handover that could expose app traffic physically.
+      if (engine is DesktopCapabilities && engine is! TrafficGateHost) {
+        reserveStatus = fresh
+          ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; автопереключение Windows ожидает защиту WFP'
+          : 'Резерв сохранён; автопереключение Windows ожидает защиту WFP';
+        return;
+      }
       if (_idlePolicy.isIdle && _handoverPolicy.canSwitchIdle(profile:candidate.server.profile,speed:candidate.speed,current:currentSpeed,
           target:targetBytesPerSecond,measuredAt:time,now:_reserveNow()) && context.sameConnection(await _network()) && live()) {
         final previous=activeServer;
