@@ -254,7 +254,7 @@ class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost, 
   @override Future<TrafficCounters?> readTraffic() async => const TrafficCounters(0, 0);
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
     connects++; chosen.add(server.host);
-    currentSpeed=connects==1?200000:(rejectReserve && connects==2?100000:2000000);
+    currentSpeed=Platform.isWindows && connects==1 ? 2000000 : connects==1 ? 200000 : (rejectReserve && connects==2 ? 100000 : 2000000);
     controller.add(EngineEvent(ConnectionState.connected,'reserve fixture',true,currentSpeed,null,true));
   }
   @override Future<String> resolveCandidate(String host) async => host;
