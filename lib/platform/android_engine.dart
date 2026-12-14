@@ -33,7 +33,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   bool _handoverGateActive = false;
   String? _pendingNormalConfig;
   Map<String, dynamic>? _pendingHandoverArgs;
-  @override bool get trafficGateActive => _handoverGateActive && _pendingNormalConfig != null;
+  @override bool get trafficGateActive => _handoverGateActive;
   int _epoch = 0;
   @override void setQuickProbe(bool enabled) => _quickProbe = enabled;
   @override Future<void> beginSearchSession({required bool deep}) =>
@@ -309,8 +309,10 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   @override Future<void> releaseTrafficGate() async {
     final normalConfig = _pendingNormalConfig;
     final args = _pendingHandoverArgs;
-    if (!_handoverGateActive || normalConfig == null || args == null ||
-        _stopping || _disposed) return;
+    if (!_handoverGateActive || _stopping || _disposed) return;
+    if (normalConfig == null || args == null) {
+      throw StateError('Нет проверенного профиля для безопасного снятия traffic gate');
+    }
     final token = ++_epoch;
     _starting = true;
     try {
