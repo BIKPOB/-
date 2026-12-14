@@ -1311,17 +1311,24 @@ class VpnViewModel extends ChangeNotifier {
           _cancelReserve();
           reserveStatus = 'Android не запустил фоновую службу Smart Idle; автоматический поиск выключен';
           _notify();
+          if (engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive) {
+            unawaited(_releaseTrafficGate());
+          }
           _scheduleTraffic();
         }
       }));
   }
-  void setReserveEnabled(bool value, {bool syncService = true}) {
+  void setReserveEnabled(bool value) {
     reserveEnabled = value;
     _cancelReserve();
     reserveStatus = value ? 'Ожидание 20 секунд без пользовательского трафика' : 'Автоматический поиск резерва выключен';
-    if (syncService) _syncSmartIdleKeepAlive(value && state == ConnectionState.connected && activeServer?.protocol != 'wireguard');
-    if (!value && engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive) {
+    final gateActive = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
+    if (value) {
+      _syncSmartIdleKeepAlive(state == ConnectionState.connected && activeServer?.protocol != 'wireguard');
+    } else if (gateActive) {
       unawaited(_releaseTrafficGate());
+    } else {
+      _syncSmartIdleKeepAlive(false);
     }
     _notify();
     _scheduleTraffic();
@@ -1549,6 +1556,7 @@ class VpnViewModel extends ChangeNotifier {
       _trafficGateRetryAt = null;
       _idlePolicy.reset();
       reserveStatus = 'Трафик разблокирован после повторной HTTPS-проверки';
+      if (!reserveEnabled) _syncSmartIdleKeepAlive(false);
     } catch (error) {
       _trafficGateRetryAt = _reserveNow().add(const Duration(seconds: 10));
       reserveStatus = 'HTTPS-проверка при возобновлении не пройдена; трафик остаётся заблокирован. Повтор через 10 секунд';
@@ -1561,14 +1569,16 @@ class VpnViewModel extends ChangeNotifier {
   void _scheduleTraffic() {
     _trafficTimer?.cancel();
     final source = engine is TrafficSource ? engine as TrafficSource : null;
-    if (_disposed || !reserveEnabled || !_reserveAllowed || state != ConnectionState.connected || source == null) {
+    final gatePending = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
+    if (_disposed || (!reserveEnabled && !gatePending) || !_reserveAllowed || state != ConnectionState.connected || source == null) {
       traffic.reset(); _idlePolicy.reset(); return;
     }
     final epoch = _connectionEpoch;
     _trafficTimer = Timer(const Duration(seconds: 1), () async {
       TrafficCounters? counters;
       try { counters = await source.readTraffic().timeout(const Duration(seconds: 2)); } catch (_) { }
-      if (_disposed || !reserveEnabled || !_reserveAllowed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
+      final gateStillPending = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
+      if (_disposed || (!reserveEnabled && !gateStillPending) || !_reserveAllowed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
       final gateActive = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
       final wasIdle = _idlePolicy.isIdle;
       if (counters == null) {
@@ -1586,11 +1596,11 @@ class VpnViewModel extends ChangeNotifier {
           reserveStatus='Пользовательский трафик возобновился; поиск альтернатив остановлен';
         }
       }
-      if (gateActive && !_idlePolicy.isIdle &&
+      if (gateActive && (!_idlePolicy.isIdle || !reserveEnabled) &&
           (_trafficGateRetryAt == null || !_reserveNow().isBefore(_trafficGateRetryAt!))) {
         unawaited(_releaseTrafficGate());
       }
-      if (_idlePolicy.isIdle) _scheduleReserve();
+      if (_idlePolicy.isIdle && reserveEnabled) _scheduleReserve();
       _notify(); _scheduleTraffic();
     });
   }
@@ -1672,8 +1682,7 @@ class VpnViewModel extends ChangeNotifier {
       }
       if (engine is SmartIdleControlHost) {
         _smartIdleStopSubscription = (engine as SmartIdleControlHost).smartIdleStopRequests.listen((_) {
-          _smartIdleKeepAliveState = false;
-          setReserveEnabled(false, syncService:false);
+          setReserveEnabled(false);
           reserveStatus = 'Умный простой выключен из уведомления';
           _notify();
         });
