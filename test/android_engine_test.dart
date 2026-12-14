@@ -57,13 +57,18 @@ void main() {
       profile: 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=none');
     try {
       await engine.initialize();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      for (var i = 0; i < 40 && probes < 1; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(probes, 1, reason: 'initial active tunnel should be verified before handover');
       await engine.switchTunnel(server);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      for (var i = 0; i < 40 && probes < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
       expect(nativeSwitches, 1);
       expect(starts, 0, reason: 'must not start a second VPN service');
       expect(stops, 0, reason: 'must not stop the existing VPN service');
-      expect(probes, greaterThanOrEqualTo(2));
+      expect(probes, 2, reason: 'new TUN session must receive its own HTTPS proof');
       expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
     } finally {
       await subscription.cancel();
