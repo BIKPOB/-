@@ -41,12 +41,7 @@ class AdaptiveSelector {
     }
     return result;
   }
-  AdaptiveSelector() {
-    final random = Random(754);
-    hidden = List.generate(6, (_) => List.generate(19, (_) => (random.nextDouble() - .5) * .2));
-  }
-  late List<List<double>> hidden;
-  List<double> output = List.filled(7, 0);
+  AdaptiveSelector();
   LinearModel model = LinearModel();
   final history = <String, List<int>>{};
   int samples = 0;
@@ -212,25 +207,6 @@ class AdaptiveSelector {
     }
     return 0;
   }
-  List<double> features(VpnServer s, String network, int? latency, {NetworkContext? context}) {
-    final h = history[key(s, context?.environmentKey ?? network)] ?? [0, 0];
-    return [s.protocol == 'wireguard' ? 1 : 0, s.protocol == 'vless' ? 1 : 0,
-      s.protocol == 'shadowsocks' ? 1 : 0, network == 'wifi' ? 1 : 0,
-      network == 'mobile' ? 1 : 0, latency == null ? 0 : 1 / (1 + latency / 200),
-      (h[0] + 1) / (h[1] + 2), min(h[1], 10) / 10, ...(context ?? NetworkContext(type: network)).features];
-  }
-  List<double> _activation(List<double> x) => hidden.map((w) {
-    var z = w.last;
-    for (var i = 0; i < 18; i++) { z += w[i] * x[i]; }
-    final e = exp(2 * z.clamp(-15, 15));
-    return (e - 1) / (e + 1);
-  }).toList();
-  double predict(List<double> x) {
-    final h = _activation(x);
-    var z = output.last;
-    for (var j = 0; j < 6; j++) { z += output[j] * h[j]; }
-    return 1 / (1 + exp(-z.clamp(-30, 30)));
-  }
   /// Sparse server-property features, crossed with the current network class.
   Map<int, double> _vector(VpnServer s, String network, int? latency, {NetworkContext? context}) {
     final networkClass = network == 'mobile' ? 'mobile' : network == 'wifi' ? 'wifi' : 'other';
@@ -240,18 +216,6 @@ class AdaptiveSelector {
   void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
     final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
     model.train(_vector(s, network, latency, context: context), target);
-    final x = features(s, network, latency, context: context);
-    for (var step = 0; step < 4; step++) {
-      final h = _activation(x), old = List<double>.from(output);
-      final error = predict(x) - (reward ?? (success ? 1 : 0)).clamp(0, 1);
-      for (var j = 0; j < 6; j++) {
-        final delta = error * old[j] * (1 - h[j] * h[j]);
-        for (var i = 0; i < 18; i++) { hidden[j][i] -= .08 * delta * x[i]; }
-        hidden[j][18] -= .08 * delta;
-        output[j] -= .08 * error * h[j];
-      }
-      output[6] -= .08 * error;
-    }
     final id = key(s, context?.environmentKey ?? network), h = history.putIfAbsent(key(s, context?.environmentKey ?? network), () => [0, 0]);
     h[0] += success ? 1 : 0; h[1]++; samples++;
     if (history.length > 500) history.remove(history.keys.firstWhere((k) => k != id));
@@ -318,7 +282,6 @@ class AdaptiveSelector {
         }
       }
       model.sourceReliability = SourceReliability.decode(j['sourceReliability']);
-      if (version == 2) { model.hidden = h!; model.output = o!; }
       model.model = restored ?? LinearModel();
       model.history.addAll(parsed); model.samples = j['samples'] as int;
     } catch (_) { return AdaptiveSelector(); }
