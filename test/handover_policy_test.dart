@@ -54,7 +54,7 @@ void main() {
     expect(allowed(speed: 550), isFalse, reason: '10% is not a material gain');
     expect(allowed(speed: 600), isTrue);
     expect(allowed(measuredAt: now.subtract(const Duration(minutes: 2))), isFalse);
-    expect(allowed(speed: 600, current: 0), isFalse,
+    expect(allowed(speed: 499, current: 0), isFalse,
         reason: 'unknown current speed needs a 25% margin over target');
     expect(allowed(speed: 501, current: 0), isTrue);
 
