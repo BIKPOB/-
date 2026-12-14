@@ -55,9 +55,13 @@ This is a verified disconnect/reconnect handover, not migration of existing
 TCP sessions. The public IP can change and active streams may be interrupted.
 The quick HTTPS probe confirms the new tunnel before Quiet VPN reports it as
 verified, but this patch does not add a kernel/native packet queue that holds
-every application packet until the probe completes. The VPN must remain
-fail-closed; this change must never fall back to the physical network to
-preserve application traffic.
+every application packet until the probe completes. During disconnect/reconnect,
+Android may briefly remove the VPN interface; physical-network blocking then
+depends on the user's Android always-on/lockdown setting. Windows protection
+depends on the existing tunnel/firewall configuration. This patch is therefore
+not a zero-leak guarantee. A native traffic gate or true parallel TUN handover
+is required before claiming that no application packet can leave before the
+verification completes.
 
 ## Initial tuning values
 
