@@ -34,7 +34,7 @@ void main() {
       'output': List.filled(7, .2), 'history': <String, dynamic>{}, 'samples': 3};
     final fresh = AdaptiveSelector.decode(jsonEncode(old));
     expect(fresh.samples, 0);
-    expect(fresh.hidden.first.length, 19);
+    expect(fresh.model.size, 0);
   });
   test('radio and band distinguish environments, missing data is explicit', () {
     final wifi = NetworkContext.fromMap({'type': 'wifi', 'extended': true, 'wifiMhz': 5180});
