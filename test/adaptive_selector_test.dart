@@ -73,16 +73,16 @@ void main() {
     expect(saved, isNot(contains('secret-profile')));
     expect(AdaptiveSelector.decode(saved).workedBefore(server, anotherWifi, now:now), isTrue);
   });
-  test('learned verified VPN survives 200 diagnostic events and restart', () {
+  test('learned verified VPN survives a full diagnostic journal and restart', () {
     final model = AdaptiveSelector();
     const wifi = NetworkContext(type:'wifi', session:'my-net');
     model.record(server, wifi, 'usable', verifiedLatencyMs: 72);
-    for (var i = 0; i < 240; i++) {
+    for (var i = 0; i < AdaptiveSelector.journalLimit + 40; i++) {
       final other = VpnServer.fromJson({...server.toJson(), 'id':'other-$i',
         'profile':'unconfirmed-profile-$i'});
       model.record(other, wifi, 'preflight_unreachable');
     }
-    expect(model.journal.length, 200);
+    expect(model.journal.length, AdaptiveSelector.journalLimit);
     expect(model.journal.any((e) => e['outcome'] == 'usable'), isFalse);
     expect(model.workedBefore(server, wifi), isTrue);
     expect(model.experienceScore(server, wifi), greaterThan(.5));
@@ -168,11 +168,11 @@ void main() {
   });
   test('uncertain outcomes are journaled without training and journal stays bounded', () {
     final model = AdaptiveSelector();
-    for (var i = 0; i < 220; i++) {
+    for (var i = 0; i < AdaptiveSelector.journalLimit + 20; i++) {
       model.record(server, const NetworkContext(type: 'wifi'), 'unconfirmed');
     }
     expect(model.samples, 0);
-    expect(model.journal.length, 200);
+    expect(model.journal.length, AdaptiveSelector.journalLimit);
     final encoded = model.encode();
     expect(encoded, isNot(contains('secret-profile')));
     expect(encoded, isNot(contains('example.com')));
