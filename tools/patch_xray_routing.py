@@ -149,6 +149,23 @@ if 'quietKeepTunOnShutdown' not in s:
     manager.write_text(s)
 assert 'public synchronized boolean switchCore' in manager.read_text()
 
+# Keep this cleanup fix idempotent when the patched pub cache is restored.
+s = manager.read_text()
+old_else = '''            } else {
+                Log.e(V2rayCoreManager.class.getSimpleName(), "stopCore failed => v2ray core not running.");
+            }
+            sendDisconnectedBroadCast();'''
+new_else = '''            } else {
+                Log.e(V2rayCoreManager.class.getSimpleName(), "stopCore: core is not running; closing retained VPN interface.");
+                if (v2rayServicesListener != null) {
+                    v2rayServicesListener.stopService();
+                }
+            }
+            sendDisconnectedBroadCast();'''
+if old_else in s:
+    s = s.replace(old_else, new_else)
+    manager.write_text(s)
+
 service = java/'services/V2rayVPNService.java'
 s = service.read_text()
 if 'AppConfigs.V2RAY_CONFIG = v2rayConfig;' not in s:
