@@ -78,6 +78,9 @@ void main() {
       final gateRules = (nativeConfigs.first['routing'] as Map)['rules'] as List;
       expect(gateRules.first['domain'], contains('full:www.gstatic.com'));
       expect(gateRules.any((rule) => rule['port'] == '853' && rule['outboundTag'] == 'proxy'), isTrue);
+      expect(gateRules.last['inboundTag'], contains('tun'));
+      expect(gateRules.last['outboundTag'], 'block',
+          reason: 'all non-probe traffic entering the TUN must remain blocked');
       expect(starts, 0, reason: 'must not start a second VPN service');
       expect(stops, 0, reason: 'must not stop the existing VPN service');
       expect(probes, 1, reason: 'normal probe is not run while the gate is active');
