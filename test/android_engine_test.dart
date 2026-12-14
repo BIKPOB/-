@@ -70,23 +70,26 @@ void main() {
       }
       expect(probes, 1, reason: 'initial active tunnel should be verified before handover');
       await engine.switchTunnel(server);
-      for (var i = 0; i < 40 && probes < 2; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(nativeSwitches, 2, reason: 'gate config must be committed to normal routing only after probe');
+      expect(nativeSwitches, 1, reason: 'only the gate config is installed before user activity');
       expect(gateProbes, 1);
+      expect(engine.trafficGateActive, isTrue);
       final gateOutbounds = nativeConfigs.first['outbounds'] as List;
-      expect(gateOutbounds.any((item) => item['tag'] == 'quiet-handover-block'), isTrue);
+      expect(gateOutbounds.any((item) => item['tag'] == 'block' && item['protocol'] == 'blackhole'), isTrue);
       final gateRules = (nativeConfigs.first['routing'] as Map)['rules'] as List;
       expect(gateRules.first['domain'], contains('full:www.gstatic.com'));
       expect(gateRules.any((rule) => rule['port'] == '853' && rule['outboundTag'] == 'proxy'), isTrue);
-      final normalOutbounds = nativeConfigs.last['outbounds'] as List;
-      expect(normalOutbounds.any((item) => item['tag'] == 'quiet-handover-block'), isFalse);
       expect(starts, 0, reason: 'must not start a second VPN service');
       expect(stops, 0, reason: 'must not stop the existing VPN service');
       expect(probes, 1, reason: 'normal probe is not run while the gate is active');
       expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
-      expect(events.last.message, contains('Новый сервер проверен'));
+      expect(events.last.message, contains('трафик ожидает активности'));
+      await engine.releaseTrafficGate();
+      expect(nativeSwitches, 2, reason: 'normal routing is installed only after the resume-time proof');
+      expect(gateProbes, 2);
+      expect(engine.trafficGateActive, isFalse);
+      final normalOutbounds = nativeConfigs.last['outbounds'] as List;
+      expect(normalOutbounds.any((item) => item['tag'] == 'block'), isFalse);
+      expect(events.last.message, contains('Трафик разблокирован'));
     } finally {
       await subscription.cancel();
       await engine.dispose();
