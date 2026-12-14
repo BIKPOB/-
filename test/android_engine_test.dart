@@ -16,6 +16,7 @@ void main() {
   tearDown(() {messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/candidate-lab'), null);});
   test('Android Xray handover keeps the native VPN service and TUN alive', () async {
     var nativeSwitches = 0, starts = 0, stops = 0, probes = 0, gateProbes = 0;
+    var failNormalSwitchOnce = true;
     final nativeConfigs = <Map<String, dynamic>>[];
     final events = <EngineEvent>[];
     messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/wg'), (call) async {
@@ -54,7 +55,12 @@ void main() {
       expect(call.method, 'switchXray');
       expect(call.arguments['config'], isA<String>());
       nativeSwitches++;
-      nativeConfigs.add(Map<String, dynamic>.from(jsonDecode(call.arguments['config']) as Map));
+      final config = Map<String, dynamic>.from(jsonDecode(call.arguments['config']) as Map);
+      nativeConfigs.add(config);
+      if (nativeSwitches == 2 && failNormalSwitchOnce) {
+        failNormalSwitchOnce = false;
+        throw PlatformException(code: 'simulated-switch-timeout');
+      }
       return null;
     });
     final engine = AndroidEngine();
@@ -86,9 +92,18 @@ void main() {
       expect(probes, 1, reason: 'normal probe is not run while the gate is active');
       expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
       expect(events.last.message, contains('трафик ожидает активности'));
-      await engine.releaseTrafficGate();
-      expect(nativeSwitches, 2, reason: 'normal routing is installed only after the resume-time proof');
+      await expectLater(engine.releaseTrafficGate(), throwsA(isA<PlatformException>()));
+      expect(nativeSwitches, 3,
+          reason: 'an ambiguous normal-config failure must trigger gate restoration');
       expect(gateProbes, 2);
+      expect(engine.trafficGateActive, isTrue,
+          reason: 'traffic must remain gated after a failed normal-config switch');
+      final restoredGateOutbounds = nativeConfigs.last['outbounds'] as List;
+      expect(restoredGateOutbounds.any((item) =>
+          item['tag'] == 'block' && item['protocol'] == 'blackhole'), isTrue);
+      await engine.releaseTrafficGate();
+      expect(nativeSwitches, 4, reason: 'normal routing is installed only after a fresh resume-time proof');
+      expect(gateProbes, 3);
       expect(engine.trafficGateActive, isFalse);
       final normalOutbounds = nativeConfigs.last['outbounds'] as List;
       expect(normalOutbounds.any((item) => item['tag'] == 'block'), isFalse);
