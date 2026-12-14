@@ -11,6 +11,12 @@ abstract interface class NativeHandoverHost {
   Future<void> switchTunnel(VpnServer server);
 }
 
+/// Keeps the Android Flutter process alive while Smart Idle is enabled.
+abstract interface class SmartIdleControlHost {
+  Future<void> setSmartIdleMonitoring(bool enabled);
+  Stream<void> get smartIdleStopRequests;
+}
+
 /// Keeps explicitly requested VPN search active across Android screen lock.
 abstract interface class SearchSessionHost {
   Future<void> beginSearchSession({required bool deep});
