@@ -50,6 +50,56 @@ class AdaptiveSelector {
   /// Real system-VPN successes outlive the bounded 200-event diagnostics log.
   /// Keys are SHA-256 profile fingerprints, values carry no raw server secrets.
   final proven = <String, List<Map<String, dynamic>>>{};
+  // Index journal rows by profile/network so ranking does not rescan all 1,000 events
+  // for every candidate. Rows remain mutable for compatibility with persisted tests.
+  final _byProfile = <String, List<Map<String, dynamic>>>{};
+  final _byId = <String, List<Map<String, dynamic>>>{};
+  final _seq = Expando<int>('journal-seq');
+  final _stamps = Expando<({String? raw, DateTime? value})>('journal-stamp');
+  int _indexedCount = -1;
+  Map<String, dynamic>? _indexedLast;
+
+  void _syncJournalIndex() {
+    if (journal.length == _indexedCount &&
+        (journal.isEmpty ? _indexedLast == null : identical(journal.last, _indexedLast))) return;
+    _byProfile.clear();
+    _byId.clear();
+    var sequence = 0;
+    for (final row in journal) {
+      _seq[row] = sequence++;
+      final profile = row['profile'], id = row['profileId'];
+      if (profile is String) (_byProfile[profile] ??= []).add(row);
+      if (id is String) (_byId[id] ??= []).add(row);
+    }
+    _indexedCount = journal.length;
+    _indexedLast = journal.isEmpty ? null : journal.last;
+  }
+
+  DateTime? _journalStamp(Map<String, dynamic> row) {
+    final raw = row['time']?.toString();
+    final cached = _stamps[row];
+    if (cached != null && cached.raw == raw) return cached.value;
+    final parsed = DateTime.tryParse(raw ?? '');
+    _stamps[row] = (raw: raw, value: parsed);
+    return parsed;
+  }
+
+  Iterable<Map<String, dynamic>> _profileRows(String profile) sync* {
+    _syncJournalIndex();
+    final rows = _byProfile[profile];
+    if (rows == null) return;
+    for (var i = rows.length - 1; i >= 0; i--) {
+      yield rows[i];
+    }
+  }
+
+  List<Map<String, dynamic>> _relatedRows(String profile, String id) {
+    _syncJournalIndex();
+    final rows = <Map<String, dynamic>>{...? _byId[id], ...? _byProfile[profile]}.toList();
+    rows.sort((a, b) => (_seq[b] ?? 0).compareTo(_seq[a] ?? 0));
+    return rows;
+  }
+
   SourceReliability sourceReliability = SourceReliability();
   void record(VpnServer server, NetworkContext context, String outcome,
       {int? speed, int? verifiedLatencyMs, DateTime? now}) {
@@ -97,18 +147,16 @@ class AdaptiveSelector {
     final id = profileId(server);
     // A newer success on another network must not hide a recent failure here.
     // Only a subsequent confirmed VPN on this exact network clears the cooldown.
-    for (final row in journal.reversed) {
-      if (row['profile'] != sameNetwork) continue;
-      final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
+    for (final row in _profileRows(sameNetwork)) {
+      final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(minutes: 10)) { continue; }
       if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
       if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') return false;
     }
-    for (final row in journal.reversed) {
-      if (row['profile'] != sameNetwork && row['profileId'] != id) continue;
-      final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
+    for (final row in _relatedRows(sameNetwork, id)) {
+      final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(days: 7)) { continue; }
@@ -136,10 +184,9 @@ class AdaptiveSelector {
     final sameNetwork = key(server, context.environmentKey);
     final id = profileId(server);
     var good = 0.0, bad = 0.0;
-    for (final row in journal.reversed) {
+    for (final row in _relatedRows(sameNetwork, id)) {
       final exact = row['profile'] == sameNetwork;
-      if (!exact && row['profileId'] != id) continue;
-      final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
+      final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(days: 7)) { continue; }
@@ -182,9 +229,8 @@ class AdaptiveSelector {
     if (context.ambiguous) return 0;
     final id = key(server, context.environmentKey);
     final clock = now ?? DateTime.now().toUtc();
-    for (final entry in journal.reversed) {
-      if (entry['profile'] != id) continue;
-      final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
+    for (final entry in _profileRows(id)) {
+      final stamp = _journalStamp(entry);
       if (stamp == null) return 0;
       final age = clock.difference(stamp);
       if (age.isNegative) return 0;
@@ -199,9 +245,8 @@ class AdaptiveSelector {
     if (context.ambiguous) return 0;
     final id = key(server, context.environmentKey);
     final clock = now ?? DateTime.now().toUtc();
-    for (final entry in journal.reversed) {
-      if (entry['profile'] != id) continue;
-      final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
+    for (final entry in _profileRows(id)) {
+      final stamp = _journalStamp(entry);
       if (stamp == null || clock.isBefore(stamp) || clock.difference(stamp) >= const Duration(hours: 24)) return 0;
       if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' && entry['outcome'] != 'proxy_verified') return 0;
       return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);
