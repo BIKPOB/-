@@ -42,7 +42,8 @@ class VpnViewModel extends ChangeNotifier {
     Future<PublicCatalogResult> Function()? catalogLoader, NetworkAccessMonitor? accessMonitor, NetworkAnalyzer? networkAnalyzer, BaselineMonitor? baselineMonitor,
     CandidateLab Function(CandidateHost)? healthLabFactory, CandidateLab Function(ReserveCandidateHost)? reserveLabFactory, DateTime Function()? reserveClock,
     Future<String> Function()? networkReader, ServerMonitor? autoMonitor, ServerMonitor? backgroundMonitor, DpiProbe? dpiProbe,
-  }) : _dpiProbe=dpiProbe??DpiProbe(), _accessMonitor=accessMonitor??NetworkAccessMonitor(), _healthLabFactory=healthLabFactory, _baselineMonitor=baselineMonitor??BaselineMonitor(), _networkAnalyzer=networkAnalyzer??NetworkAnalyzer(), _reserveLabFactory=reserveLabFactory, _reserveNow=reserveClock??DateTime.now,
+    SmartIdlePolicy? smartIdlePolicy,
+  }) : _idlePolicy=smartIdlePolicy??SmartIdlePolicy(), _dpiProbe=dpiProbe??DpiProbe(), _accessMonitor=accessMonitor??NetworkAccessMonitor(), _healthLabFactory=healthLabFactory, _baselineMonitor=baselineMonitor??BaselineMonitor(), _networkAnalyzer=networkAnalyzer??NetworkAnalyzer(), _reserveLabFactory=reserveLabFactory, _reserveNow=reserveClock??DateTime.now,
        _catalogLoader = catalogLoader ?? PublicCatalog.shared.load,
        _autoRefreshCatalog = catalogLoader == null,
        _quickCatalogLoader = catalogLoader ?? PublicCatalog.shared.local,
@@ -1289,7 +1290,7 @@ class VpnViewModel extends ChangeNotifier {
   CandidateLab? _reserveLab;
   bool _reserveBusy = false;
   bool _handoverInProgress = false;
-  final SmartIdlePolicy _idlePolicy = SmartIdlePolicy();
+  final SmartIdlePolicy _idlePolicy;
   bool get _reserveAllowed => _foreground || _desktop || Platform.isAndroid;
   int _reserveEpoch = 0, _reserveCursor = 0;
   CandidateResult? _reserve;
@@ -1375,7 +1376,7 @@ class VpnViewModel extends ChangeNotifier {
       reserveStatus = fresh
         ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; ожидает безопасного окна переключения'
         : 'Резерв сохранён; замер устарел. При разрыве потребуется повторное подтверждение соединения';
-      if (_handoverPolicy.canSwitchIdle(profile:candidate.server.profile,speed:candidate.speed,current:currentSpeed,
+      if (_idlePolicy.isIdle && _handoverPolicy.canSwitchIdle(profile:candidate.server.profile,speed:candidate.speed,current:currentSpeed,
           target:targetBytesPerSecond,measuredAt:time,now:_reserveNow()) && context.sameConnection(await _network()) && live()) {
         final previous=activeServer;
         if (previous==null) return;
