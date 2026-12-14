@@ -54,6 +54,21 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
 - If activation fails, the previous profile is attempted once. A failed
   rollback disables further automatic handovers.
 
+## Neural server selection (parallel track)
+
+The existing lightweight on-device neural selector remains separate from the
+Smart Idle handover state machine. It learns only from VPN-confirmed outcomes;
+proxy-only and TCP preflight observations do not become training labels.
+After at least three confirmed samples, its context/protocol/latency prediction
+is promoted into candidate ordering, after live reachability and source
+reliability but before generic property priors. A cold model is deliberately
+ignored, so the first searches retain deterministic fallback ordering. The
+selector runs locally and does not upload profiles, credentials or model data.
+Measured HTTPS throughput and successful tunnel verification remain hard
+selection evidence; the model only orders candidates and cannot declare a
+server connected or bypass verification. Smart Idle candidate preparation and
+transactional handover continue independently and are not paused by this work.
+
 ## Platform notes
 
 Android and Windows already implement `TrafficSource` and the reserve
