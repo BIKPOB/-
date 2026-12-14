@@ -2,6 +2,10 @@ package app.quietvpn.quiet_vpn
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -192,6 +196,36 @@ class MainActivity : FlutterActivity() {
                         else -> result.notImplemented()
                     }
                 } catch (_: Exception) { result.error("APP_ROUTING", "Не удалось прочитать или сохранить список приложений", null) }
+            }
+        io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/native-handover")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "switchXray") { result.notImplemented(); return@setMethodCallHandler }
+                try {
+                    val remark = call.argument<String>("remark") ?: "Quiet VPN"
+                    val config = call.argument<String>("config") ?: throw IllegalArgumentException("Missing Xray config")
+                    val blocked = ArrayList(call.argument<List<String>>("blocked_apps") ?: emptyList())
+                    val bypass = call.argument<List<String>>("bypass_subnets")?.let { ArrayList(it) }
+                    val next = dev.amirzr.flutter_v2ray_client.v2ray.utils.Utilities
+                        .parseV2rayJsonFile(remark, config, blocked, bypass)
+                        ?: throw IllegalArgumentException("Xray config rejected")
+                    val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                        override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                            if (resultCode == 1) result.success(null)
+                            else result.error("HANDOVER_FAILED",
+                                "Новый Xray не запущен; прежний туннель сохранён или восстановлен", null)
+                        }
+                    }
+                    val intent = Intent(applicationContext,
+                        dev.amirzr.flutter_v2ray_client.v2ray.services.V2rayVPNService::class.java)
+                        .putExtra("COMMAND",
+                            dev.amirzr.flutter_v2ray_client.v2ray.utils.AppConfigs.V2RAY_SERVICE_COMMANDS.SWITCH_SERVICE)
+                        .putExtra("V2RAY_CONFIG", next)
+                        .putExtra("quietResultReceiver", receiver)
+                    applicationContext.startService(intent)
+                } catch (e: Exception) {
+                    result.error("HANDOVER_START",
+                        "Не удалось передать конфигурацию в действующий VPN-туннель: ${e.javaClass.simpleName}", null)
+                }
             }
         NetworkBaselineStore.schedule(applicationContext)
         io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/baseline")
