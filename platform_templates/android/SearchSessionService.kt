@@ -137,14 +137,18 @@ class SearchSessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_IDLE_STOP -> {
-                idleMonitoring = false
                 if (intent.getBooleanExtra("notifyDart", false)) {
+                    // Ask Dart to release a pending traffic gate first. Keep this
+                    // foreground service alive until Dart sends ACTION_IDLE_STOP
+                    // again without notifyDart after the VPN is safe to release.
                     val engine = FlutterEngineCache.getInstance().get(QuietVpnApplication.ENGINE_ID)
                     engine?.let {
                         MethodChannel(it.dartExecutor.binaryMessenger, "quietvpn/smart-idle-control")
                             .invokeMethod("disable", null)
                     }
+                    return START_NOT_STICKY
                 }
+                idleMonitoring = false
                 if (requested) {
                     showSearchNotification(false)
                 } else {
