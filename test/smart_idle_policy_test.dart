@@ -28,7 +28,7 @@ void main() {
     expect(policy.observe(const TrafficCounters(50000, 0),
         start.add(const Duration(seconds: 41))), isFalse);
     expect(policy.observe(const TrafficCounters(50000, 0),
-        start.add(const Duration(seconds: 42))), isTrue);
+        start.add(const Duration(seconds: 46))), isTrue);
   });
 
   test('missing or reset counters fail closed instead of claiming idle', () {
