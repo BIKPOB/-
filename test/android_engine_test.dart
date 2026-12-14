@@ -132,6 +132,10 @@ void main() {
       expect(engine.trafficGateActive, isFalse);
       final normalOutbounds = nativeConfigs.last['outbounds'] as List;
       expect(normalOutbounds.any((item) => item['tag'] == 'block'), isFalse);
+      for (var i = 0; i < 40 &&
+          !events.any((e) => (e.message ?? '').contains('Трафик разблокирован')); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
       expect(events.last.message, contains('Трафик разблокирован'));
     } finally {
       await subscription.cancel();
