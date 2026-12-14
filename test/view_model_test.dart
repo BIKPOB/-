@@ -1183,7 +1183,7 @@ void main() {
       final vm=VpnViewModel(engine,MemoryProfiles(),ServerMonitor(),
         catalogLoader:()async=>PublicCatalogResult([other],false,0),
         reserveLabFactory:(_)=>lab,
-        smartIdlePolicy:SmartIdlePolicy(idleAfter:Duration.zero));
+        smartIdlePolicy:SmartIdlePolicy(idleAfter:Duration.zero,measurementWindow:Duration.zero));
       try {
         await vm.initialize();await vm.connect(null);await Future<void>.delayed(Duration.zero);
         final expectedConnects=reject?3:2;
