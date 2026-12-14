@@ -275,7 +275,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
       _verified = true;
       _starting = false;
       _emit(ConnectionState.connected,
-          'Сервер проверен · ${delay} мс · трафик ожидает активности пользователя',
+          'Сервер проверен · $delay мс · трафик ожидает активности пользователя',
           false, null, true, delay);
     } catch (error) {
       if (token == _epoch) {
@@ -304,8 +304,11 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
           try {
             final stage = await _stage.invokeMethod<String>('stage')
                 .timeout(const Duration(seconds: 2));
-            if (stage == 'CONNECTED') _xrayState = 'CONNECTED';
-            else if (stage == 'DISCONNECTED') _xrayState = 'DISCONNECTED';
+            if (stage == 'CONNECTED') {
+              _xrayState = 'CONNECTED';
+            } else if (stage == 'DISCONNECTED') {
+              _xrayState = 'DISCONNECTED';
+            }
           } catch (_) { }
         }
       }
@@ -350,7 +353,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
       _verified = true;
       _starting = false;
       _emit(ConnectionState.connected,
-          'Трафик разблокирован после повторной HTTPS-проверки · ${delay} мс',
+          'Трафик разблокирован после повторной HTTPS-проверки · $delay мс',
           false, null, true, delay);
     } catch (_) {
       if (token == _epoch) {
