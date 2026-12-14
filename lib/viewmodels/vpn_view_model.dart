@@ -1310,8 +1310,11 @@ class VpnViewModel extends ChangeNotifier {
   }
   void _scheduleReserve() {
     if (!reserveEnabled || !_idlePolicy.isIdle || _disposed || !_reserveAllowed || autoSelecting || busy ||
-        _reserveBusy || state != ConnectionState.connected || engine is! ReserveCandidateHost ||
-        activeServer?.protocol == 'wireguard') {
+        _reserveBusy || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
+      return;
+    }
+    if (activeServer?.protocol == 'wireguard') {
+      reserveStatus = 'Простой отслеживается; резервная подготовка WireGuard пока не поддерживается';
       return;
     }
     _reserveTimer ??= Timer(_reserveAttempt == null ? const Duration(seconds: 1) : const Duration(minutes: 2), () {
@@ -1321,6 +1324,11 @@ class VpnViewModel extends ChangeNotifier {
   Future<void> _watchReserve({bool force = false}) async {
     if (_reserveBusy || busy || autoSelecting || _disposed || !reserveEnabled || !_reserveAllowed ||
         (!force && !_idlePolicy.isIdle) || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
+      return;
+    }
+    if (activeServer?.protocol == 'wireguard') {
+      reserveStatus = 'Простой отслеживается; резервная подготовка WireGuard пока не поддерживается';
+      _notify();
       return;
     }
     _reserveBusy=true;
