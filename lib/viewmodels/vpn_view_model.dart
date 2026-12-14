@@ -1640,6 +1640,7 @@ class VpnViewModel extends ChangeNotifier {
       }
       if (engine is SmartIdleControlHost) {
         _smartIdleStopSubscription = (engine as SmartIdleControlHost).smartIdleStopRequests.listen((_) {
+          _smartIdleKeepAliveState = false;
           setReserveEnabled(false, syncService:false);
           reserveStatus = 'Умный простой выключен из уведомления';
           _notify();
