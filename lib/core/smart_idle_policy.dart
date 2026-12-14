@@ -28,8 +28,20 @@ class SmartIdlePolicy {
   bool get isIdle => _idle;
   DateTime? get idleSince => _idleSince;
 
-  bool observe(TrafficCounters? counters, DateTime now) {
+  /// Arms the policy in IDLE after a successful candidate probe. While the
+  /// traffic gate is active, the first non-zero TUN delta is user demand.
+  void armTrafficGate(DateTime now) {
+    _previous = null;
+    _previousAt = null;
+    _windowStartedAt = now;
+    _windowBytes = 0;
+    _idleSince = now;
+    _idle = true;
+  }
+
+  bool observe(TrafficCounters? counters, DateTime now, {bool strictActivity = false}) {
     if (counters == null) {
+      if (strictActivity && _idle) return true;
       reset();
       return false;
     }
@@ -44,6 +56,7 @@ class SmartIdlePolicy {
         counters.sent < previous.sent) {
       _windowStartedAt = now;
       _windowBytes = 0;
+      if (strictActivity && _idle) return true;
       _idleSince = null;
       _idle = false;
       return false;
@@ -52,6 +65,13 @@ class SmartIdlePolicy {
     final received = counters.received - previous.received;
     final sent = counters.sent - previous.sent;
     final delta = received + sent;
+    if (strictActivity && delta > 0) {
+      _windowStartedAt = now;
+      _windowBytes = 0;
+      _idleSince = null;
+      _idle = false;
+      return false;
+    }
     if (delta > maxBurstBytes) {
       _windowStartedAt = now;
       _windowBytes = 0;
