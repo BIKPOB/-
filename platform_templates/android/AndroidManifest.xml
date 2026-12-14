@@ -34,7 +34,7 @@
         <service android:name=".SearchSessionService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated VPN server discovery and HTTPS verification while the display is off" />
+                android:value="User-enabled Smart Idle server selection while the VPN tunnel is active" />
         </service>
         <service android:name=".NetworkBaselineJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <service android:name=".CatalogRefreshJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
