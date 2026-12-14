@@ -1317,7 +1317,7 @@ class VpnViewModel extends ChangeNotifier {
     reserveEnabled = value;
     _cancelReserve();
     reserveStatus = value ? 'Ожидание 20 секунд без пользовательского трафика' : 'Автоматический поиск резерва выключен';
-    if (syncService) _syncSmartIdleKeepAlive(value && state == ConnectionState.connected);
+    if (syncService) _syncSmartIdleKeepAlive(value && state == ConnectionState.connected && activeServer?.protocol != 'wireguard');
     _notify();
     _scheduleTraffic();
   }
