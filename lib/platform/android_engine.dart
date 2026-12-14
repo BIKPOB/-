@@ -210,6 +210,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     _starting = true;
     _active = server.protocol;
     _counters = null;
+    var gateStarted = false;
     try {
       final bypass = await const MethodChannel('quietvpn/app-routing')
           .invokeListMethod<String>('selected') ?? <String>[];
@@ -237,6 +238,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         ...args,
         'config': gateConfig,
       }).timeout(const Duration(seconds: 30));
+      gateStarted = true;
       if (token != _epoch || _stopping) return;
       _xrayState = 'CONNECTED';
 
@@ -265,17 +267,33 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
           'Новый сервер проверен через системный VPN · $delay мс',
           false, null, true, delay);
       if (_quickProbe) unawaited(_measureSpeedAfterQuick(token));
-    } catch (_) {
+    } catch (error) {
       if (token == _epoch) {
         _starting = false;
-        // Keep event-driven checks suppressed while the gate may still be
-        // active. The view model will attempt the previous profile on this TUN.
-        try {
-          final stage = await _stage.invokeMethod<String>('stage')
-              .timeout(const Duration(seconds: 2));
-          if (stage == 'CONNECTED') _xrayState = 'CONNECTED';
-          else if (stage == 'DISCONNECTED') _xrayState = 'DISCONNECTED';
-        } catch (_) { }
+        // A native rejection means switchCore restored the previous config;
+        // clear the gate only when the service confirms that core is connected.
+        if (!gateStarted && error is PlatformException &&
+            (error.code == 'HANDOVER_FAILED' || error.code == 'HANDOVER_START')) {
+          try {
+            final stage = await _stage.invokeMethod<String>('stage')
+                .timeout(const Duration(seconds: 2));
+            if (stage == 'CONNECTED') {
+              _xrayState = 'CONNECTED';
+              _handoverGateActive = false;
+            } else if (stage == 'DISCONNECTED') {
+              _xrayState = 'DISCONNECTED';
+            }
+          } catch (_) { }
+        } else {
+          // Keep event-driven checks suppressed while the gate may still be
+          // active. The view model will attempt the previous profile on this TUN.
+          try {
+            final stage = await _stage.invokeMethod<String>('stage')
+                .timeout(const Duration(seconds: 2));
+            if (stage == 'CONNECTED') _xrayState = 'CONNECTED';
+            else if (stage == 'DISCONNECTED') _xrayState = 'DISCONNECTED';
+          } catch (_) { }
+        }
       }
       rethrow;
     }
