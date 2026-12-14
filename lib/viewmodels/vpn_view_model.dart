@@ -1417,6 +1417,24 @@ class VpnViewModel extends ChangeNotifier {
         Future<bool> activate(VpnServer server) async {
           try {
           if (!allowed() || !context.sameConnection(await _network())) return false;
+          if (engine is NativeHandoverHost &&
+              previous.protocol != 'wireguard' && server.protocol != 'wireguard') {
+            await importProfile(server.profile,server.name,'Резерв · ${server.source}',updateFilter:false);
+            if (!allowed()) return false;
+            activeServer=server;
+            state=ConnectionState.connecting;
+            connectionVerified=false; internetVerified=false; measuredBytesPerSecond=null;
+            connectionStage='Безразрывная замена Xray внутри действующего VPN';
+            _connectionEpoch++; _idlePolicy.reset(); _notify();
+            await (engine as NativeHandoverHost).switchTunnel(server);
+            final handoverDeadline=DateTime.now().add(const Duration(seconds:35));
+            while (allowed() && (state==ConnectionState.connecting || !internetVerified) &&
+                DateTime.now().isBefore(handoverDeadline)) {
+              await Future<void>.delayed(const Duration(milliseconds:200));
+            }
+            return allowed() && state==ConnectionState.connected && internetVerified &&
+                context.sameConnection(await _network());
+          }
           if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
           await disconnect(automatic:true);
           if (!allowed() || _nativeNeedsStop) return false;
