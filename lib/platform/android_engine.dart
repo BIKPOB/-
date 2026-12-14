@@ -30,6 +30,10 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   TrafficCounters? _counters;
   bool _stopping = false, _checking = false, _verified = false, _disposed = false,
       _starting = false, _quickProbe = false;
+  bool _handoverGateActive = false;
+  String? _pendingNormalConfig;
+  Map<String, dynamic>? _pendingHandoverArgs;
+  @override bool get trafficGateActive => _handoverGateActive && _pendingNormalConfig != null;
   int _epoch = 0;
   @override void setQuickProbe(bool enabled) => _quickProbe = enabled;
   @override Future<void> beginSearchSession({required bool deep}) =>
