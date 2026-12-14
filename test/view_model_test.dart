@@ -1176,7 +1176,6 @@ void main() {
   for(final reject in [false,true]) {
     test('automatic idle handover switches once, with rollback on failed verification: $reject',() async {
       final engine=ReserveEngine(rejectReserve:reject);
-      final now=DateTime.utc(2026,10,18);
       final other=VpnServer.fromJson({...server.toJson(),'id':'reserve','host':'9.9.9.9',
         'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
       final lab=ReserveLabFixture(engine);
