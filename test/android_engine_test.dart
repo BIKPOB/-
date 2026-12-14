@@ -13,6 +13,71 @@ void main() {
     });
   });
   tearDown(() {messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/candidate-lab'), null);});
+  test('Android Xray handover keeps the native VPN service and TUN alive', () async {
+    var nativeSwitches = 0, starts = 0, stops = 0, probes = 0;
+    final events = <EngineEvent>[];
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/wg'), (call) async {
+      if (call.method == 'stage') return 'disconnected';
+      return null;
+    });
+    for (final name in ['quietvpn/wg-events', 'flutter_v2ray_client/status']) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+    messenger.setMockMethodCallHandler(const MethodChannel('flutter_v2ray_client'), (call) async {
+      if (call.method == 'initializeV2Ray') return null;
+      if (call.method == 'startV2Ray') starts++;
+      if (call.method == 'stopV2Ray') stops++;
+      return null;
+    });
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/app-routing'),
+      (_) async => <String>[]);
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/xray-state'), (call) async {
+      if (call.method == 'stage') return 'CONNECTED';
+      if (call.method == 'prepareDiagnostics') return '/tmp/quiet-xray.log';
+      if (call.method == 'resolveEndpoint') return '192.0.2.1';
+      if (call.method == 'cancelProbe') return null;
+      if (call.method == 'probe') {
+        probes++;
+        return {'delay': 25, 'latencyMs': 25, 'quality': true,
+          'httpsVerified': true, 'detail': 'HTTPS подтверждён'};
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/native-handover'), (call) async {
+      expect(call.method, 'switchXray');
+      expect(call.arguments['config'], isA<String>());
+      nativeSwitches++;
+      return null;
+    });
+    final engine = AndroidEngine();
+    final subscription = engine.events.listen(events.add);
+    const server = VpnServer(id: 'next', name: 'next', country: '', countryCode: '',
+      host: '192.0.2.1', port: 443, transport: 'tcp', source: 'test',
+      protocol: 'vless',
+      profile: 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=none');
+    try {
+      await engine.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await engine.switchTunnel(server);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(nativeSwitches, 1);
+      expect(starts, 0, reason: 'must not start a second VPN service');
+      expect(stops, 0, reason: 'must not stop the existing VPN service');
+      expect(probes, greaterThanOrEqualTo(2));
+      expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
+    } finally {
+      await subscription.cancel();
+      await engine.dispose();
+      for (final name in [
+        'quietvpn/wg', 'quietvpn/wg-events', 'flutter_v2ray_client/status',
+        'flutter_v2ray_client', 'quietvpn/app-routing', 'quietvpn/xray-state',
+        'quietvpn/native-handover',
+      ]) {
+        messenger.setMockMethodCallHandler(MethodChannel(name), null);
+      }
+    }
+  });
+
   testWidgets('disconnect waits for our VPN network to disappear', (tester) async {
     var reads = 0, complete = false;
     const network = MethodChannel('quietvpn/catalog-cache');
