@@ -1182,7 +1182,7 @@ void main() {
       final lab=ReserveLabFixture(engine);
       final vm=VpnViewModel(engine,MemoryProfiles(),ServerMonitor(),
         catalogLoader:()async=>PublicCatalogResult([other],false,0),
-        reserveClock:()=>now,reserveLabFactory:(_)=>lab,
+        reserveLabFactory:(_)=>lab,
         smartIdlePolicy:SmartIdlePolicy(idleAfter:Duration.zero));
       try {
         await vm.initialize();await vm.connect(null);await Future<void>.delayed(Duration.zero);
