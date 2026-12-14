@@ -1,4 +1,6 @@
 import 'package:quiet_vpn/core/network_access.dart';
+import 'package:quiet_vpn/core/traffic.dart';
+import 'package:quiet_vpn/core/smart_idle_policy.dart';
 import 'package:quiet_vpn/core/candidate_lab.dart';
 import 'package:quiet_vpn/core/network_analysis.dart';
 import 'package:quiet_vpn/core/selection_policy.dart';
@@ -245,9 +247,10 @@ class StableGoalEngine extends DesktopSpeedEngine {
     controller.add(EngineEvent(ConnectionState.connected, 'session-sensitive speed', true, currentSpeed));
   }
 }
-class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost {
+class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost, TrafficSource {
   ReserveEngine({this.rejectReserve=false});
   final bool rejectReserve;
+  @override Future<TrafficCounters?> readTraffic() async => const TrafficCounters(0, 0);
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
     connects++; chosen.add(server.host);
     currentSpeed=connects==1 || (rejectReserve && connects==2)?100000:2000000;
@@ -1171,27 +1174,27 @@ void main() {
   });
 
   for(final reject in [false,true]) {
-    test('prepared reserve switches once, with one rollback on failure: $reject',() async {
+    test('automatic idle handover switches once, with rollback on failed verification: $reject',() async {
       final engine=ReserveEngine(rejectReserve:reject);
-      var now=DateTime.utc(2026,10,18);
+      final now=DateTime.utc(2026,10,18);
       final other=VpnServer.fromJson({...server.toJson(),'id':'reserve','host':'9.9.9.9',
         'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
       final lab=ReserveLabFixture(engine);
       final vm=VpnViewModel(engine,MemoryProfiles(),ServerMonitor(),
         catalogLoader:()async=>PublicCatalogResult([other],false,0),
-        reserveClock:()=>now,reserveLabFactory:(_)=>lab);
+        reserveClock:()=>now,reserveLabFactory:(_)=>lab,
+        smartIdlePolicy:SmartIdlePolicy(idleAfter:Duration.zero));
       try {
         await vm.initialize();await vm.connect(null);await Future<void>.delayed(Duration.zero);
-        vm.setReserveEnabled(true);
-        await vm.checkReserve(); expect(engine.disconnects,0);
-        now=now.add(const Duration(minutes:2));await vm.checkReserve();expect(engine.disconnects,0);
-        now=now.add(const Duration(minutes:2));await vm.checkReserve();
-        expect(engine.connects,reject?3:2);
+        final expectedConnects=reject?3:2;
+        for(var i=0;i<500 && engine.connects<expectedConnects;i++) {
+          await Future<void>.delayed(const Duration(milliseconds:10));
+        }
+        expect(engine.connects,expectedConnects,reason:'idle monitor should trigger a candidate check');
         expect(engine.disconnects,reject?2:1);
         expect(vm.state,ConnectionState.connected);
         expect(vm.connectionVerified,true);
         expect(vm.reserveStatus,contains(reject?'Возврат подтверждён':'Переход подтверждён'));
-        await vm.checkReserve();expect(engine.connects,reject?3:2);
         await vm.disconnect();
       } finally {vm.dispose();await engine.dispose();}
     });
