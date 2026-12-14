@@ -54,8 +54,9 @@ class LinearModel {
   Map<String, dynamic> toJson() => {
     'w': {
       for (final entry in _weights.entries)
-        if (entry.value.abs() > 1e-9)
+        if (entry.value.abs() > 1e-9) {
           '${entry.key}': [entry.value, _squares[entry.key] ?? 0.0],
+        }
     },
   };
 
@@ -69,7 +70,7 @@ class LinearModel {
       final index = entry.key is String ? int.tryParse(entry.key as String) : null;
       final pair = entry.value;
       if (index == null || index < 0 || index >= buckets ||
-          pair is! List || pair.length != 2) return null;
+          pair is! List || pair.length != 2) { return null; }
       final weight = pair[0], squares = pair[1];
       if (weight is! num || squares is! num ||
           !weight.isFinite || !squares.isFinite || squares < 0) return null;
