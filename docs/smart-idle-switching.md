@@ -61,6 +61,31 @@ still uses the existing Xray TUN/WFP leak-block configuration and its current
 process-level reconnect path; the Android retained-TUN mechanism is not claimed
 for Windows.
 
+## Android native handover sequence
+
+1. The candidate is tested in the proxy-only lab over the independently bound
+   physical network while the active VPN continues carrying application traffic.
+2. Flutter sends the candidate Xray config to the already-running
+   `V2rayVPNService` using the `SWITCH_SERVICE` command and a `ResultReceiver`.
+3. The service passes its existing `mInterface.getFd()` to
+   `V2rayCoreManager.switchCore`. The manager stops the old Xray loop while
+   suppressing the normal shutdown callback that would close the VPN service.
+4. The new Xray core starts against the same TUN descriptor. The service updates
+   its stored config only after the new core starts successfully.
+5. If the new core fails, the manager attempts to restart the previous config
+   on the same descriptor and returns failure to Flutter. Flutter then performs
+   the normal rollback/verification path.
+6. Flutter requires a quick HTTPS response through the retained TUN before
+   accepting the handover. A failed core and failed rollback leave the TUN
+   interface in place until the normal disconnect cleanup closes it.
+
+The Android foreground keep-alive service is active only while Smart Idle is
+enabled on a supported Xray connection. It keeps the Flutter process and
+candidate workers alive when the Activity is backgrounded, shows a persistent
+notification with an explicit stop action, and does not hold a CPU wake lock
+during idle observation. Explicit AI searches retain their separate bounded
+wake lock and time limit.
+
 ## Important handover limitation
 
 The Android Xray path now retains the native TUN interface across a core swap,
