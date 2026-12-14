@@ -571,7 +571,7 @@ class _HomePageState extends State<HomePage>
           if (vm.autoPlan.isNotEmpty) Text(vm.autoPlan),
           Text('Резерв: ${vm.reserveStatus}'),
           const Text(
-            'Smart Idle: поиск резерва VLESS/Shadowsocks запускается после 20 секунд без пользовательского трафика через VPN. На Android смена Xray-сервера сохраняет действующий VPN-интерфейс; активные TCP-соединения всё равно могут прерваться. WireGuard пока только мониторируется. На Windows действует отдельная защита Xray WFP; безразрывная замена интерфейса ещё не реализована.',
+            'Smart Idle: поиск резерва VLESS/Shadowsocks запускается после 20 секунд без пользовательского трафика через VPN. На Android смена Xray-сервера сохраняет действующий VPN-интерфейс; при включённом Smart Idle работает постоянное уведомление фонового режима. Активные TCP-соединения всё равно могут прерваться. WireGuard пока только мониторируется. На Windows действует отдельная защита Xray WFP; безразрывная замена интерфейса ещё не реализована.',
           ),
           if (vm.reconnectAdvice != null) ...[
             Text(vm.reconnectAdvice!),
