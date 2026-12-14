@@ -141,7 +141,6 @@ if 'quietKeepTunOnShutdown' not in s:
                 Log.e(V2rayCoreManager.class.getSimpleName(), "stopCore: core is not running; closing retained VPN interface.");
                 if (v2rayServicesListener != null) {
                     v2rayServicesListener.stopService();
-                    v2rayServicesListener = null;
                 }
             }
             sendDisconnectedBroadCast();'''
