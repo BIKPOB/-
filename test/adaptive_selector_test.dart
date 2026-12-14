@@ -176,7 +176,7 @@ void main() {
     final encoded = model.encode();
     expect(encoded, isNot(contains('secret-profile')));
     expect(encoded, isNot(contains('example.com')));
-    expect(AdaptiveSelector.decode(encoded).journal.length, 200);
+    expect(AdaptiveSelector.decode(encoded).journal.length, AdaptiveSelector.journalLimit);
   });
   test('six attempts cover each protocol twice even if WireGuard ranks first', () {
     final ranked = [for (final p in ['wireguard', 'vless', 'shadowsocks'])
