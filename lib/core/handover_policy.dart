@@ -30,6 +30,18 @@ class HandoverPolicy {
       !now.isBefore(measuredAt) && now.difference(measuredAt) < const Duration(minutes: 2) &&
       speed >= target && speed >= current * 1.5;
   }
+  /// Idle handover does not require a degraded current tunnel. It requires
+  /// a fresh candidate with a material, measured advantage and strict limits.
+  bool canSwitchIdle({required String profile, required int speed, required int current,
+      required int target, required DateTime measuredAt, required DateTime now}) {
+    _switches.removeWhere((t) => now.difference(t) >= const Duration(hours: 1));
+    final advantage = current > 0 ? speed >= current * 1.15 : speed >= target * 1.25;
+    return eligible(profile, now) && _switches.length < 2 &&
+      (_lastSwitch == null || now.difference(_lastSwitch!) >= const Duration(minutes: 10)) &&
+      !now.isBefore(measuredAt) &&
+      now.difference(measuredAt) < const Duration(minutes: 2) &&
+      speed >= target && advantage;
+  }
   bool canRecover(String profile, DateTime measuredAt, DateTime now) {
     _switches.removeWhere((t) => now.difference(t) >= const Duration(hours: 1));
     return eligible(profile, now) && _switches.length < 2 &&
