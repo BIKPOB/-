@@ -8,13 +8,19 @@ import 'vpn_engine.dart';
 import 'candidate_host.dart';
 
 class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
-    QuickProbeSupport, SearchSessionHost, SearchCancelHost, NativeHandoverHost {
+    QuickProbeSupport, SearchSessionHost, SearchCancelHost, NativeHandoverHost, SmartIdleControlHost {
   static const _wg = MethodChannel('quietvpn/wg');
   static const _xray = MethodChannel('flutter_v2ray_client');
   static const _stage = MethodChannel('quietvpn/xray-state');
   static const _searchSession = MethodChannel('quietvpn/search-session');
   static const _searchControl = MethodChannel('quietvpn/search-control');
   static const _nativeHandover = MethodChannel('quietvpn/native-handover');
+  static const _smartIdle = MethodChannel('quietvpn/smart-idle');
+  static const _smartIdleControl = MethodChannel('quietvpn/smart-idle-control');
+  final _smartIdleStops = StreamController<void>.broadcast();
+  @override Stream<void> get smartIdleStopRequests => _smartIdleStops.stream;
+  @override Future<void> setSmartIdleMonitoring(bool enabled) =>
+      _smartIdle.invokeMethod<void>(enabled ? 'start' : 'stop');
   final _searchCancel = StreamController<void>.broadcast();
   @override Stream<void> get searchCancelRequests => _searchCancel.stream;
   final _events = StreamController<EngineEvent>.broadcast();
@@ -38,6 +44,10 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     _searchControl.setMethodCallHandler((call) async {
       if (call.method != 'cancel') throw MissingPluginException();
       if (!_disposed) _searchCancel.add(null);
+    });
+    _smartIdleControl.setMethodCallHandler((call) async {
+      if (call.method != 'disable') throw MissingPluginException();
+      if (!_disposed) _smartIdleStops.add(null);
     });
     _subscriptions.add(const EventChannel('quietvpn/wg-events').receiveBroadcastStream().listen((s) {
       if (_active == 'wireguard' && !_stopping) _wgEvent(s);
@@ -285,10 +295,12 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   }
   @override Future<void> dispose() async {
     _searchControl.setMethodCallHandler(null);
+    _smartIdleControl.setMethodCallHandler(null);
     try { await stopCandidates().timeout(const Duration(seconds: 2)); } catch (_) {}
     _disposed = true; _epoch++;
     for (final subscription in _subscriptions) { await subscription.cancel(); }
     await _searchCancel.close();
+    await _smartIdleStops.close();
     await _events.close();
   }
 }
