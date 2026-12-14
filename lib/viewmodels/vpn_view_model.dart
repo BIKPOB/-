@@ -1426,14 +1426,19 @@ class VpnViewModel extends ChangeNotifier {
             connectionVerified=false; internetVerified=false; measuredBytesPerSecond=null;
             connectionStage='Безразрывная замена Xray внутри действующего VPN';
             _connectionEpoch++; _idlePolicy.reset(); _notify();
-            await (engine as NativeHandoverHost).switchTunnel(server);
-            final handoverDeadline=DateTime.now().add(const Duration(seconds:35));
-            while (allowed() && (state==ConnectionState.connecting || !internetVerified) &&
-                DateTime.now().isBefore(handoverDeadline)) {
-              await Future<void>.delayed(const Duration(milliseconds:200));
+            if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
+            try {
+              await (engine as NativeHandoverHost).switchTunnel(server);
+              final handoverDeadline=DateTime.now().add(const Duration(seconds:35));
+              while (allowed() && (state==ConnectionState.connecting || !internetVerified) &&
+                  DateTime.now().isBefore(handoverDeadline)) {
+                await Future<void>.delayed(const Duration(milliseconds:200));
+              }
+              return allowed() && state==ConnectionState.connected && internetVerified &&
+                  context.sameConnection(await _network());
+            } finally {
+              if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(false);
             }
-            return allowed() && state==ConnectionState.connected && internetVerified &&
-                context.sameConnection(await _network());
           }
           if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
           await disconnect(automatic:true);
