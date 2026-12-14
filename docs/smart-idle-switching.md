@@ -67,9 +67,10 @@ The current reserve candidate engine is Xray-based and supports VLESS and
 Shadowsocks. Android uses a TUN-preserving native Xray core swap for these
 protocols. WireGuard/AmneziaWG is monitored but cannot use that Xray swap; a
 native in-place WireGuard peer reconfiguration is a separate task. Windows
-still uses the existing Xray TUN/WFP leak-block configuration and its current
-process-level reconnect path; the Android retained-TUN mechanism is not claimed
-for Windows.
+continues observing traffic and preparing reserve candidates, but automatic
+idle handover is explicitly blocked in the view model until a WFP-backed
+transactional packet gate is implemented and validated. The Android
+retained-TUN mechanism is not claimed for Windows.
 
 ## Android native handover sequence
 
