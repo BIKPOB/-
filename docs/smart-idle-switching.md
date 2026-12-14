@@ -32,7 +32,7 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
 - On Android VLESS/Shadowsocks, the existing native `VpnService` TUN file
   descriptor is retained while the Xray core is stopped and restarted. The
   shutdown callback is explicitly prevented from closing the TUN.
-- The candidate first starts with a temporary Xray routing gate: DNS and the two
+- The candidate first starts with a temporary Xray routing gate: DNS on ports 53/853 and the two
   HTTPS 204 probe hosts are allowed; every other packet arriving from the TUN
   is sent to a blackhole outbound. Thus application payload cannot use the
   candidate before the quick HTTPS probe succeeds.
@@ -76,7 +76,7 @@ for Windows.
    `V2rayCoreManager.switchCore`. The manager stops the old Xray loop while
    suppressing the normal shutdown callback that would close the VPN service.
 4. The new Xray core starts against the same TUN descriptor with a temporary
-   routing gate: only DNS and the two HTTPS 204 probe destinations are allowed;
+   routing gate: only DNS on ports 53/853 and the two HTTPS 204 probe destinations are allowed;
    all other TUN-originated application packets hit a blackhole outbound.
 5. Flutter runs the quick HTTPS probe through the actual VPN Network. If it
    succeeds, Flutter sends the normal candidate config as a second native swap
