@@ -1301,6 +1301,7 @@ class VpnViewModel extends ChangeNotifier {
     _cancelReserve();
     reserveStatus = value ? 'Ожидание 20 секунд без пользовательского трафика' : 'Автоматический поиск резерва выключен';
     _notify();
+    _scheduleTraffic();
   }
   void _cancelReserve() {
     _handoverPolicy.resetEvidence();
@@ -1492,14 +1493,14 @@ class VpnViewModel extends ChangeNotifier {
   void _scheduleTraffic() {
     _trafficTimer?.cancel();
     final source = engine is TrafficSource ? engine as TrafficSource : null;
-    if (_disposed || !_reserveAllowed || state != ConnectionState.connected || source == null) {
+    if (_disposed || !reserveEnabled || !_reserveAllowed || state != ConnectionState.connected || source == null) {
       traffic.reset(); _idlePolicy.reset(); return;
     }
     final epoch = _connectionEpoch;
     _trafficTimer = Timer(const Duration(seconds: 1), () async {
       TrafficCounters? counters;
       try { counters = await source.readTraffic().timeout(const Duration(seconds: 2)); } catch (_) { }
-      if (_disposed || !_reserveAllowed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
+      if (_disposed || !reserveEnabled || !_reserveAllowed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
       final wasIdle = _idlePolicy.isIdle;
       if (counters == null) {
         traffic.reset();
