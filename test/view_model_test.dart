@@ -1185,6 +1185,7 @@ void main() {
         smartIdlePolicy:SmartIdlePolicy(idleAfter:Duration.zero,measurementWindow:Duration.zero));
       try {
         await vm.initialize();await vm.connect(null);await Future<void>.delayed(Duration.zero);
+        vm.setReserveEnabled(true);
         final expectedConnects=reject?3:2;
         for(var i=0;i<500 && engine.connects<expectedConnects;i++) {
           await Future<void>.delayed(const Duration(milliseconds:10));
