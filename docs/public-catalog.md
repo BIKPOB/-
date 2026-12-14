@@ -50,13 +50,16 @@ Candidate downloads cannot overwrite the last foreground-validated snapshot;
 Dart validates any candidate before use and falls back to the validated snapshot
 and then packaged assets. Background jobs never change a running VPN.
 
-The optional on-device selector is a small real neural classifier (8 inputs,
-6 tanh hidden units, sigmoid output), initially untrained, updated by online
-gradient descent from confirmed HTTPS results. Inputs include protocol, coarse
-network type, latency, and hashed endpoint/network success history. It is not a
-pretrained LLM and does not generate credentials or browse arbitrary sources.
-Its weights and bounded history are stored in secure storage; no model API or
-profile credentials are sent to AI providers.
+The optional on-device selector uses a compact online logistic-regression
+model over hashed sparse server properties (SNI, security, port, subnet, source,
+country), crossed with the network class, plus latency, exact-profile history
+and radio context. It learns only from confirmed connection outcomes with a
+measured-quality reward; TCP reachability alone is not a positive VPN sample.
+The model is local, initially untrained, and is not an LLM or a generative AI
+service. Its weights contain hashed feature indices rather than profile text;
+no model API or profile credentials are sent to AI providers. Version-2 learning
+data remains readable; legacy neural weights are reset when upgrading to the
+new model. See docs/learning-model.md.
 
 The user starts selection explicitly. It probes up to 24 diverse candidates and
 tries up to six full connections sequentially, including available protocols.
