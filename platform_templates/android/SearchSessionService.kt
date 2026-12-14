@@ -16,18 +16,22 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.embedding.engine.FlutterEngineCache
 
 /**
- * Only runs while the user has explicitly started an AI server search.
- * Keeps its Flutter process eligible to run when the screen is locked.
- * The partial CPU wake lock is bounded and never used for idle monitoring.
+ * Holds the Flutter/UI process while the user has enabled Smart Idle or started
+ * an explicit AI search. Idle monitoring does not acquire a CPU wake lock.
  */
 class SearchSessionService : Service() {
     companion object {
         const val ACTION_START = "app.quietvpn.quiet_vpn.SEARCH_START"
         const val ACTION_CANCEL = "app.quietvpn.quiet_vpn.SEARCH_CANCEL"
+        const val ACTION_SEARCH_STOP = "app.quietvpn.quiet_vpn.SEARCH_STOP"
+        const val ACTION_IDLE_START = "app.quietvpn.quiet_vpn.IDLE_START"
+        const val ACTION_IDLE_STOP = "app.quietvpn.quiet_vpn.IDLE_STOP"
         @Volatile private var requested = false
+        @Volatile private var idleMonitoring = false
         fun markRequested() { requested = true }
         fun clearRequested() { requested = false }
         fun isRequested(): Boolean = requested
+        fun keepsEngineAlive(): Boolean = requested || idleMonitoring
         private const val CHANNEL = "quietvpn_search"
         const val NOTIFICATION_ID = 8342
         const val QUICK_MAX_MS = 45_000L
@@ -35,67 +39,148 @@ class SearchSessionService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val expire = Runnable { stopSelf() }
     private var cpuLock: PowerManager.WakeLock? = null
+    private val expire = Runnable {
+        requested = false
+        releaseCpuLock()
+        if (idleMonitoring) showIdleNotification() else stopSelf()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_CANCEL) {
-            val engine = FlutterEngineCache.getInstance().get(QuietVpnApplication.ENGINE_ID)
-            if (engine != null) {
-                MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/search-control")
-                    .invokeMethod("cancel", null)
-            }
-            main.postDelayed({ stopSelf() }, 2500)
-            return START_NOT_STICKY
-        }
-        if (intent?.action != ACTION_START) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        markRequested()
-        val deep = intent.getBooleanExtra("deep", false)
-        val maxMs = if (deep) DEEP_MAX_MS else QUICK_MAX_MS
+    private fun releaseCpuLock() {
+        if (cpuLock?.isHeld == true) cpuLock?.release()
+        cpuLock = null
+    }
+
+    private fun ensureNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(
-            CHANNEL, "Quiet VPN · ИИ-подбор", NotificationManager.IMPORTANCE_LOW))
+            CHANNEL, "Quiet VPN · Фоновая работа", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    private fun notification(title: String, body: String, actionLabel: String,
+                             action: String, requestCode: Int, notifyDart: Boolean = false): Notification {
         val openApp = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val stopPending = PendingIntent.getService(this, 1,
-            Intent(this, SearchSessionService::class.java).setAction(ACTION_CANCEL),
+        val stopIntent = Intent(this, SearchSessionService::class.java).setAction(action)
+            .putExtra("notifyDart", notifyDart)
+        val stopPending = PendingIntent.getService(this, requestCode, stopIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = Notification.Builder(this, CHANNEL)
+        return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_quiet)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Остановить", stopPending)
-            .setContentTitle("Quiet VPN · ИИ-подбор")
+            .setContentTitle(title)
+            .setContentText(body)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, actionLabel, stopPending)
             .setContentIntent(openApp)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .build()
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION_ID, notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        main.removeCallbacks(expire)
-        if (cpuLock?.isHeld == true) cpuLock?.release()
-        cpuLock = (getSystemService(POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quietvpn:ai-search")
-            .apply {
-                setReferenceCounted(false)
-                acquire(maxMs) // Android releases this even if Flutter stops responding.
+    }
+
+    private fun showIdleNotification() {
+        ensureNotificationChannel()
+        startForegroundCompat(notification(
+            "Quiet VPN · Умный простой",
+            "Резервный сервер проверяется при отсутствии трафика VPN",
+            "Выключить", ACTION_IDLE_STOP, 2, notifyDart = true))
+    }
+
+    private fun showSearchNotification(deep: Boolean) {
+        ensureNotificationChannel()
+        startForegroundCompat(notification(
+            "Quiet VPN · ИИ-подбор",
+            if (deep) "Идёт глубокая проверка серверов" else "Идёт быстрый подбор сервера",
+            "Остановить", ACTION_CANCEL, 1))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CANCEL -> {
+                val engine = FlutterEngineCache.getInstance().get(QuietVpnApplication.ENGINE_ID)
+                if (engine != null) {
+                    MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/search-control")
+                        .invokeMethod("cancel", null)
+                }
+                main.postDelayed({
+                    requested = false
+                    main.removeCallbacks(expire)
+                    releaseCpuLock()
+                    if (idleMonitoring) showIdleNotification() else stopSelf()
+                }, 2500)
+                return START_NOT_STICKY
             }
-        main.postDelayed(expire, maxMs)
-        return START_NOT_STICKY // No unattended restart after system kills the search.
+            ACTION_SEARCH_STOP -> {
+                requested = false
+                main.removeCallbacks(expire)
+                releaseCpuLock()
+                if (idleMonitoring) showIdleNotification() else stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_IDLE_START -> {
+                idleMonitoring = true
+                if (!requested) {
+                    main.removeCallbacks(expire)
+                    releaseCpuLock()
+                    showIdleNotification()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_IDLE_STOP -> {
+                idleMonitoring = false
+                if (intent.getBooleanExtra("notifyDart", false)) {
+                    val engine = FlutterEngineCache.getInstance().get(QuietVpnApplication.ENGINE_ID)
+                    engine?.let {
+                        MethodChannel(it.dartExecutor.binaryMessenger, "quietvpn/smart-idle-control")
+                            .invokeMethod("disable", null)
+                    }
+                }
+                if (requested) {
+                    showSearchNotification(false)
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                markRequested()
+                val deep = intent.getBooleanExtra("deep", false)
+                val maxMs = if (deep) DEEP_MAX_MS else QUICK_MAX_MS
+                showSearchNotification(deep)
+                main.removeCallbacks(expire)
+                releaseCpuLock()
+                cpuLock = (getSystemService(POWER_SERVICE) as PowerManager)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quietvpn:ai-search")
+                    .apply {
+                        setReferenceCounted(false)
+                        acquire(maxMs) // Bounded wake lock for explicit user-started search only.
+                    }
+                main.postDelayed(expire, maxMs)
+                return START_NOT_STICKY
+            }
+            else -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
     }
 
     override fun onDestroy() {
-        clearRequested()
+        requested = false
+        idleMonitoring = false
         main.removeCallbacks(expire)
-        if (cpuLock?.isHeld == true) cpuLock?.release()
-        cpuLock = null
+        releaseCpuLock()
         super.onDestroy()
     }
 }
