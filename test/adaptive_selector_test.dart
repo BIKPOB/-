@@ -197,6 +197,22 @@ void main() {
     expect(bad.score(server, 'wifi', 100), lessThan(initial));
     expect(good.samples, 20);
   });
+  test('learned server properties transfer across profiles sharing an SNI', () {
+    VpnServer profile(String id, String uuid, String sni) => VpnServer(
+      id: id, name: id, country: '', countryCode: 'DE', host: '203.0.113.10',
+      port: 443, transport: 'tcp',
+      profile: 'vless://$uuid@203.0.113.10:443?security=reality&sni=$sni&type=tcp',
+      source: 'feed-a', protocol: 'vless');
+    final trained = profile('one', 'uuid-one', 'cdn.example.org');
+    final sameProperties = profile('two', 'uuid-two', 'cdn.example.org');
+    final differentProperties = profile('three', 'uuid-three', 'other.example.net');
+    final selector = AdaptiveSelector();
+    for (var i = 0; i < 24; i++) {
+      selector.observe(trained, 'wifi', 45, success: true, reward: .9);
+    }
+    expect(selector.score(sameProperties, 'wifi', 45),
+      greaterThan(selector.score(differentProperties, 'wifi', 45)));
+  });
   test('history is separated by network and round-trips without profile secrets', () {
     final model = AdaptiveSelector()..observe(server, 'wifi', 50, success: true);
     expect(model.score(server, 'wifi', 50), greaterThan(model.score(server, 'mobile', 50)));
