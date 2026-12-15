@@ -164,3 +164,23 @@ to the next candidate. The engine now distinguishes a cached pre-start
 `DISCONNECTED` status from a real `CONNECTING → DISCONNECTED` failure and
 reports the latter immediately. Quick search remains bounded to 15 seconds;
 its time budget was not extended to hide engine failures.
+
+
+## Expanded source groups and search capacity
+
+The quick selector now caps its ranked candidate pool at 24 profiles and its
+final tunnel fallback queue at 12. The deep selector can screen up to 48 proxy
+profiles and retains up to 24 tunnel candidates. Candidate handshakes run in
+parallel groups of 12 on metered networks and 24 on unmetered networks; each
+candidate keeps the existing DNS, Xray-start and HTTPS timeouts. The 15-second
+quick-search deadline is unchanged. Deep screening uses the existing 100-second
+policy window; the overall deep-selection deadline remains 12 minutes.
+
+Candidate ordering now round-robins by source, protocol, transport and security
+rather than allowing a large source/transport family to occupy the front of the
+queue. Restored source families include the igareck RU mobile whitelist, RU
+VLESS and Shadowsocks lists, 0xRadikal verified feed, Au1rxx, NiREvil, vair
+VLESS-alive, and barry-far VLESS/Shadowsocks. Android background refresh caches
+all these feeds. Existing first-six cache ordinals are kept unchanged so an
+upgrade cannot mislabel previously cached snapshots. Source labels describe
+provenance only; they are not trust or availability ratings.
