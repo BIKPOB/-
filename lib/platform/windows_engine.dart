@@ -131,7 +131,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     return addresses.firstWhere((a)=>a.type==InternetAddressType.IPv4,orElse:()=>addresses.first).address;
   }
   @override Future<void> startReserveCandidates(String configuration) async {
-    if (!_active || _stopping || _protocol == 'wireguard') throw StateError('Резерв доступен только при активном Xray');
+    if (!_active || _stopping) throw StateError('Резерв доступен только при активном VPN');
     final network = await _system('network');
     if (network['ambiguous'] == true || network['foreignVpn'] != false || network['physicalInterface'] is! String) {
       throw StateError('Независимый маршрут резерва не подтверждён');
