@@ -48,3 +48,24 @@ The public VPN Gate catalog supplies OpenVPN profiles only.
 Do not commit private client keys to the repository or distribute one user's
 configuration as a shared public server catalog. The UI links to these sources;
 configuration issuance and account authentication remain provider-managed.
+
+
+## In-place peer reconfiguration
+
+For a connected Android WireGuard/AmneziaWG tunnel, Quiet VPN now uses the
+patched JNI entry point `awgSetConfig` to call `device.IpcSet` on the existing
+userspace device. This updates peer/interface settings without calling
+`GoBackend.setState(UP)`, which would tear down and recreate the VPN service
+and its TUN descriptor.
+
+The Java backend resolves new peer endpoints before applying the update and
+keeps the last committed `Config`. If the new IPC configuration is rejected,
+it attempts to apply the previous configuration before returning an error.
+The Flutter engine then verifies HTTPS through Android's actual system VPN
+network. If verification fails, Smart Idle reapplies the previous profile and
+verifies it again.
+
+This is a same-engine WireGuard/AmneziaWG peer update. It does not provide
+VLESS/Shadowsocks-to-WireGuard migration or lossless TCP-session migration.
+Real-device handshake, DNS, IPv4/IPv6 and rollback tests are still required
+before declaring the path production-verified.
