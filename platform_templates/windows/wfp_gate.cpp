@@ -203,9 +203,9 @@ int wmain(int argc, wchar_t** argv) {
         GUID packetV4Key = kGateV4; packetV4Key.Data1 ^= (interfaceIndices[i] + 0x10000); packetV4Key.Data2 ^= 0x100;
         GUID packetV6Key = kGateV6; packetV6Key.Data1 ^= (interfaceIndices[i] + 0x10000); packetV6Key.Data2 ^= 0x100;
         if (status == ERROR_SUCCESS)
-            status = AddPacketBlockFilter(engine, FWPM_LAYER_OUTBOUND_IPPACKET_V4, packetV4Key, interfaceLuids[i], allowedV4, allowedV6);
+            status = AddPacketBlockFilter(engine, FWPM_LAYER_OUTBOUND_IPPACKET_V4, packetV4Key, interfaceLuids[i], allowedV4, {});
         if (status == ERROR_SUCCESS)
-            status = AddPacketBlockFilter(engine, FWPM_LAYER_OUTBOUND_IPPACKET_V6, packetV6Key, interfaceLuids[i], allowedV4, allowedV6);
+            status = AddPacketBlockFilter(engine, FWPM_LAYER_OUTBOUND_IPPACKET_V6, packetV6Key, interfaceLuids[i], {}, allowedV6);
     }
     if (status == ERROR_SUCCESS) {
         status = FwpmTransactionCommit0(engine);
