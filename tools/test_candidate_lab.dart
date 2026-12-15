@@ -198,6 +198,17 @@ class AlwaysFailProbe extends NetworkAnalyzer {
   @override Future<int> https(Uri uri,{int? proxyPort,int bytes=0,int maxBytes=4096,
       Duration timeout=const Duration(seconds:6)}) async => throw const SocketException('dead fixture');
 }
+class LaterControlPassProbe extends NetworkAnalyzer {
+  final hosts=<String>[];
+  @override Future<int> https(Uri uri,{int? proxyPort,int bytes=0,int maxBytes=4096,
+      Duration timeout=const Duration(seconds:6)}) async {
+    hosts.add(uri.host);
+    if(uri.host=='www.gstatic.com' || uri.host=='cp.cloudflare.com') {
+      throw const SocketException('first controls blocked');
+    }
+    return 18;
+  }
+}
 Future<List<CandidateResult>> firstWinsRun(Host host,NetworkAnalyzer probe) =>
   CandidateLab(host,probe:probe).run([fixture(1),fixture(2),fixture(3)],deep:false,metered:true,
     target:1000000,firstWins:true,routeValid:()async=>true,status:(_){});
@@ -219,6 +230,13 @@ Future<void> firstWinsLab() async {
   results=await firstWinsRun(host,AlwaysFailProbe());
   check(results.length==3 && results.every((r)=>r.error?.startsWith('HTTPS через прокси:')==true),
     'Failures were not reported when nothing passed');
+  // Expanded quick mode must wait for all four controls: the first two
+  // destinations can be blocked while a later independent destination works.
+  host=Host();
+  final later=LaterControlPassProbe();
+  results=await firstWinsRun(host,later);
+  check(later.hosts.length==4 && results.length==1 && results.single.latencyMs==18,
+    'Expanded HTTPS race rejected a candidate before later controls answered');
 }
 class CountingHost extends Host {
   int lookups=0;
