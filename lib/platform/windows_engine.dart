@@ -141,6 +141,11 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       await output.cancel();
       if (identical(_wfpGateProcess, process)) _wfpGateProcess = null;
       _wfpGateActive = false;
+      try {
+        await _cleanupPersistentWfpGate();
+      } catch (_) {
+        _wfpGateLost = true;
+      }
       rethrow;
     }
   }
