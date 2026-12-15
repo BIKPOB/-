@@ -58,11 +58,11 @@ class _RaceFailure implements Exception {
 String _kind(Object error) => error is _RaceFailure ? error.kinds.join('/') : '${error.runtimeType}';
 
 /// Handshakes (a few bytes each) run for a whole group at once through one core;
-/// twelve per group, six on metered networks. Speed transfers stay strictly
-/// sequential, so a server is never graded against traffic from the others.
+/// Thirty-two per group, sixteen on metered networks. Speed transfers stay
+/// strictly sequential, so a server is never graded against traffic from others.
 class CandidateLab {
   CandidateLab(this.host, {NetworkAnalyzer? probe, this.recovery = false, this.resolveCache, this.resolveScope = ''}) : _probe=probe??NetworkAnalyzer();
-  static const handshakeGroup = 24, meteredHandshakeGroup = 12;
+  static const handshakeGroup = 32, meteredHandshakeGroup = 16;
   /// After the first candidate passes in first-wins mode, others get this long to
   /// answer too, so the tunnel queue starts with a few verified servers, not one.
   static const firstWinsGrace = Duration(milliseconds:800);
