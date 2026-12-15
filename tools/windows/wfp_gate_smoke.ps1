@@ -59,4 +59,22 @@ try {
  if(!$p.HasExited){$p.Kill();$p.WaitForExit()}
  $p.Dispose()
 }
-'Windows WFP dynamic gate install/release passed.'
+# A helper crash must not silently remove the packet gate: persistent WFP
+# filters remain until explicit cleanup or the next Quiet VPN startup.
+$crashProcess=[Diagnostics.Process]::new()
+$crashProcess.StartInfo=$start
+if(!$crashProcess.Start()){throw 'Could not start crash-persistence WFP test'}
+try {
+ $ready=$crashProcess.StandardOutput.ReadLineAsync()
+ if(!$ready.Wait(10000) -or $ready.Result -ne 'READY'){throw 'Persistent WFP gate did not become ready'}
+ $crashProcess.Kill()
+ if(!$crashProcess.WaitForExit(10000)){throw 'WFP helper did not terminate for crash-persistence test'}
+ if(Test-DirectTcp){throw 'Persistent WFP filters were removed when the helper process crashed'}
+ & $helper cleanup
+ if($LASTEXITCODE -ne 0){throw "Stale WFP cleanup failed: $LASTEXITCODE"}
+ if(!(Test-DirectTcp)){throw 'Direct traffic did not recover after persistent WFP cleanup'}
+} finally {
+ if(!$crashProcess.HasExited){$crashProcess.Kill();$crashProcess.WaitForExit()}
+ $crashProcess.Dispose()
+}
+'Windows WFP gate install, established-flow blocking, crash persistence and cleanup passed.'
