@@ -12,7 +12,7 @@ void main() {
       priority: (_) => 0, screened: pool.take(6).map(ConnectionStrategy.profileKey).toSet());
     expect(queue.take(4).map((s) => s.host), pool.skip(6).map((s) => s.host));
     expect(queue.length, 10);
-    expect(queue.map(ConnectionStrategy.profileKey).toSet().length, 8);
+    expect(queue.map(ConnectionStrategy.profileKey).toSet().length, 10);
   });
   test('proven alternative wins; protected candidates get two exploration slots', () {
     final servers = PublicCatalog.parse('ss://aes-128-gcm:secret@a.example:443\n'
@@ -28,14 +28,14 @@ void main() {
       priority: (s) => s.host == 'b.example' ? -1 : 0);
     expect(cooldown.any((s) => s.host == 'b.example'), false);
   });
-  test('deep queue fills eight slots after zero or one proxy success', () {
+  test('deep queue keeps all available candidates after zero or one proxy success', () {
     final pool = PublicCatalog.parse([for (var i = 0; i < 12; i++)
       'vless://12345678-1234-1234-1234-123456789abc@node$i.example:443?security=tls'].join('\n')).servers;
     for (final verified in [pool.take(0).toList(), [pool.last]]) {
       final queue = ConnectionStrategy.tunnelQueue(verified, pool,
         deep: true, priority: (_) => 0);
       expect(queue.length, 12);
-      expect(queue.map((s) => s.profile).toSet().length, 8);
+      expect(queue.map((s) => s.profile).toSet().length, 12);
       if (verified.isNotEmpty) expect(queue.first, pool.last);
     }
     expect(ConnectionStrategy.tunnelQueue([], pool.take(3).toList(),
@@ -43,7 +43,7 @@ void main() {
     expect(ConnectionStrategy.tunnelQueue([pool.last], pool,
       deep: false, priority: (_) => 0).length, 12);
   });
-  test('deep WireGuard fallback keeps eight distinct configurations', () {
+  test('deep WireGuard fallback keeps all distinct configurations', () {
     final pool = [for (var i = 0; i < 10; i++) VpnServer(
       id: '$i', name: '$i', country: 'Test', countryCode: 'US',
       host: '192.0.2.${i + 1}', port: 51820, transport: 'udp',
@@ -51,9 +51,20 @@ void main() {
     final queue = ConnectionStrategy.tunnelQueue([], [...pool, ...pool],
       deep: true, priority: (_) => 0);
     expect(queue.length, 12);
-    expect(queue.map((s) => s.profile).toSet().length, 8);
+    expect(queue.map((s) => s.profile).toSet().length, 10);
     expect(ConnectionStrategy.tunnelQueue([], pool,
       deep: false, priority: (_) => 0).length, 10);
+  });
+  test('quick queue caps at 12 and deep queue caps at 24', () {
+    final pool = PublicCatalog.parse([for (var i = 0; i < 30; i++)
+      'vless://12345678-1234-1234-1234-123456789abc@wide$i.example:443?security=tls'].join('\n')).servers;
+    final quick = ConnectionStrategy.tunnelQueue([], pool,
+      deep: false, priority: (_) => 0);
+    final deep = ConnectionStrategy.tunnelQueue([], pool,
+      deep: true, priority: (_) => 0);
+    expect(quick.length, 12);
+    expect(deep.length, 24);
+    expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 24);
   });
   test('Xray reason does not expose log credentials or addresses', () {
     const raw = 'failed to build > invalid "password": SECRET at private.example';
