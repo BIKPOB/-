@@ -155,6 +155,12 @@ void main() {
         host:'node.example',port:443,transport:'tcp',profile:'vless://$uuid@node.example:443',source:'igareck RU VLESS',protocol:'vless')),
     ]));
     expect(names, contains(PublicCatalog.source));
+    expect(PublicCatalog.sourceGroup(VpnServer(id:'bundled-ss',name:'SS',country:'x',countryCode:'x',
+      host:'node.example',port:443,transport:'tcp',profile:'ss://secret@node.example:443',
+      source:'assets/public-proxies.txt',protocol:'shadowsocks')), 'Au1rxx · general subscription');
+    expect(PublicCatalog.sourceGroup(VpnServer(id:'bundled-wg',name:'WG',country:'x',countryCode:'x',
+      host:'node.example',port:51820,transport:'udp',profile:'[Interface]',
+      source:'assets/public-wireguard.txt',protocol:'wireguard')), 'NiREvil · WireGuard');
   });
 
 }
