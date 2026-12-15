@@ -374,7 +374,11 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     try {
       if (profile.protocol == 'wireguard') {
         final file = File('$_privateDir\\QuietVPN-AWG.conf');
-        await file.writeAsString(profile.text, flush: true);
+        final cachedEndpoint = _preResolvedEndpoints[server.profile];
+        final configText = cachedEndpoint == null
+            ? profile.text
+            : _wireGuardWithResolvedEndpoint(profile.text, cachedEndpoint, profile.port);
+        await file.writeAsString(configText, flush: true);
         if (token != _epoch) return;
         final result = await _run(_file('amneziawg.exe'), ['/installtunnelservice', file.path]);
         if (token != _epoch) { await _stopAwg(); return; }
