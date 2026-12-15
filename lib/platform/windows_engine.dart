@@ -174,7 +174,6 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     if (server.protocol == 'wireguard' && _bypassSites.isNotEmpty) {
       throw StateError('Очистите исключения сайтов перед переключением на WireGuard');
     }
-    await _installWfpGate();
     _preResolvedEndpoints = {};
     for (final profile in [previous, server]) {
       final parsed = ProfilePolicy.parse(profile.profile);
