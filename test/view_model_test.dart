@@ -273,8 +273,16 @@ class DelayedRecoveryEngine extends ReserveEngine {
   final recoveryStarted = Completer<void>();
   final releaseRecovery = Completer<void>();
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
-    if (connects == 1) { recoveryStarted.complete(); await releaseRecovery.future; }
+    if (connects == 1) {
+      if (!recoveryStarted.isCompleted) recoveryStarted.complete();
+      await releaseRecovery.future;
+    }
     await super.connect(server, credentials);
+  }
+  @override Future<void> disconnect() async {
+    // A cancelled simulated native start must not hold the VM's stop operation.
+    if (!releaseRecovery.isCompleted) releaseRecovery.complete();
+    await super.disconnect();
   }
 }
 class ReserveLabFixture extends CandidateLab {
