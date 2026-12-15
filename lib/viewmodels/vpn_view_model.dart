@@ -1544,7 +1544,7 @@ class VpnViewModel extends ChangeNotifier {
         final rankAt=_reserveNow();
         final activeProtocol = activeServer?.protocol;
         final candidates=PublicCatalog.diverse([..._imports,...catalog.servers].where((s)=>
-          (Platform.isWindows && activeProtocol == 'wireguard' ? true :
+          (Platform.isWindows ? true :
             activeProtocol == 'wireguard' ? s.protocol == 'wireguard' : s.protocol != 'wireguard') &&
           s.profile!=activeServer?.profile && _handoverPolicy.eligible(s.profile,rankAt) &&
           (!_desktop || s.protocol!='vless' || ConnectionStrategy.protectedVless(s))).toList())
@@ -1555,7 +1555,7 @@ class VpnViewModel extends ChangeNotifier {
             return _selector.experienceScore(b,context,now:rankAt)
                 .compareTo(_selector.experienceScore(a,context,now:rankAt));
           });
-        if (activeProtocol == 'wireguard') {
+        if (activeProtocol == 'wireguard' || Platform.isWindows) {
           await _tryNativeReserve(candidates, context, currentSpeed, live);
           return;
         }
@@ -1593,12 +1593,11 @@ class VpnViewModel extends ChangeNotifier {
       reserveStatus = fresh
         ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; переключение возможно при преимуществе не менее 15%'
         : 'Резерв сохранён; замер устарел. При разрыве потребуется повторное подтверждение соединения';
-      // Windows currently has no WFP-backed packet gate. Keep the verified
-      // reserve for diagnostics/recovery, but never perform an unattended
-      // disconnect/reconnect handover that could expose app traffic physically.
+      // Platforms without a native traffic gate may keep a reserve for diagnostics,
+      // but must not perform an unattended disconnect/reconnect handover.
       if (Platform.isWindows && engine is DesktopCapabilities && engine is! TrafficGateHost) {
         reserveStatus = fresh
-          ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; автопереключение Windows ожидает защиту WFP'
+          ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; автопереключение ожидает защиту трафика'
           : 'Резерв сохранён; автопереключение Windows ожидает защиту WFP';
         return;
       }
