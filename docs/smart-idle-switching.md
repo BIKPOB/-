@@ -149,13 +149,16 @@ started. The gate remains active until the new tunnel passes HTTPS and the
 ViewModel completes its verification, or until the previous profile is
 restored and verified.
 
-The WFP filters belong to a dynamic session owned by the helper process. An
-unexpected helper termination causes Windows Filtering Platform to remove that
-session; the app detects this and attempts to reinstall the gate, but a
-service-owned persistent kill switch and crash-window proof are still required
-before claiming crash-proof leak protection. CI smoke tests validate helper
-compilation, gate install/block/release and installer packaging; they do not
-replace real Windows network-transition tests.
+The WFP provider, sublayer and filters are persistent rather than tied to
+the helper process lifetime. If the helper or UI crashes during a handover,
+the endpoint-restricted gate remains in Windows Filtering Platform, so the
+failure mode is loss of ordinary connectivity rather than a direct-traffic
+leak. On the next launch, Quiet VPN runs an idempotent cleanup before starting;
+the uninstaller also removes stale filters. The Windows smoke test verifies
+that the gate blocks new and already-established direct flows, survives a
+forced helper termination, and can be explicitly cleaned up. It still does not
+replace real Windows network-transition tests or prove behavior if an external
+administrator/firewall product removes WFP objects.
 
 Both implementations are under review in separate PRs. They are not production
 verified until their current CI runs pass and real-device tests confirm
