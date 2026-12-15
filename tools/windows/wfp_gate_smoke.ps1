@@ -25,7 +25,7 @@ $start.RedirectStandardError=$true
 $argsList=[Collections.Generic.List[string]]::new()
 [void]$argsList.Add('install')
 foreach($index in $indices){[void]$argsList.Add('--interface-index');[void]$argsList.Add([string]$index)}
-foreach($arg in @('--allow',(Join-Path $engines 'xray.exe'),'--allow',(Join-Path $engines 'amneziawg.exe'))){[void]$argsList.Add($arg)}
+foreach($arg in @('--allow',(Join-Path $engines 'xray.exe'),'--allow',(Join-Path $engines 'amneziawg.exe'),'--allow-ip','203.0.113.1')){[void]$argsList.Add($arg)}
 foreach($arg in $argsList){[void]$start.ArgumentList.Add($arg)}
 $p=[Diagnostics.Process]::new()
 $p.StartInfo=$start
