@@ -44,7 +44,9 @@ try {
  if(Test-DirectTcp){throw 'WFP gate did not block a new non-engine connection on the physical interface'}
  $ssl=[Net.Security.SslStream]::new($existing.GetStream(),$false)
  $handshake=$ssl.AuthenticateAsClientAsync('cloudflare-dns.com')
- if($handshake.Wait(3000) -and $handshake.IsCompletedSuccessfully){throw 'WFP packet gate did not block an already-established direct TCP flow'}
+ $handshakeCompleted=$false
+ try{$handshakeCompleted=$handshake.Wait(3000)}catch{}
+ if($handshakeCompleted -and $handshake.IsCompletedSuccessfully){throw 'WFP packet gate did not block an already-established direct TCP flow'}
  $ssl.Dispose()
  $existing.Dispose()
  $p.StandardInput.WriteLine('release')
