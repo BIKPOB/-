@@ -269,7 +269,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
 
   String _wireGuardWithResolvedEndpoint(String profile, String address, int port) {
     final endpoint = address.contains(':') ? '[$address]:$port' : '$address:$port';
-    final lines = profile.split('\\n');
+    final lines = profile.split('\n');
     var replaced = false;
     for (var i = 0; i < lines.length; i++) {
       final separator = lines[i].indexOf('=');
@@ -282,7 +282,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       }
     }
     if (!replaced) throw StateError('WireGuard profile has no Endpoint field');
-    return lines.join('\\n');
+    return lines.join('\n');
   }
 
   Future<void> _validateConfig(Map<String, dynamic> config) async {
