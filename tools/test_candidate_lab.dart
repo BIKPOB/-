@@ -352,7 +352,8 @@ Future<void> main() async {
     'Direct network results did not adjust probe policy');
   check(report.jitterMs==50 && !report.report.contains('private-local-key'),'Profile privacy/jitter failed');
   final policy=SelectionPolicy.parse(File('assets/connection-policy.json').readAsStringSync());
-  check(policy.fastCandidates==12 && policy.deepSeconds==100,'Bundled policy mismatch');
+  check(policy.fastCandidates==48 && policy.deepCandidates==96 && policy.deepSeconds==100,
+    'Bundled policy mismatch: candidate limits or wait budget drifted');
   var rejected=false;
   try {SelectionPolicy.parse('{"schema":1,"region":"RU","version":1,"fastCandidates":10000}');}catch(_){rejected=true;}
   check(rejected,'Unbounded remote policy accepted');
