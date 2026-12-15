@@ -1315,7 +1315,12 @@ void main() {
       vm.setReserveEnabled(true); await vm.checkReserve();
       engine.controller.add(const EngineEvent(ConnectionState.error, 'lost'));
       await engine.recoveryStarted.future.timeout(const Duration(seconds: 2));
-      await vm.disconnect(); engine.releaseRecovery.complete();
+      // Disconnect must be requested while native handover is paused. Release
+      // the fake native barrier before awaiting the VM operation so the test
+      // cannot deadlock behind the in-flight handover future.
+      final disconnecting = vm.disconnect();
+      engine.releaseRecovery.complete();
+      await disconnecting;
       for (var i=0; i<100 && vm.autoSelecting; i++) { await Future<void>.delayed(const Duration(milliseconds: 10)); }
       expect(vm.state, ConnectionState.disconnected); expect(vm.connectionVerified, false);
       expect(engine.connects, 2); expect(engine.disconnects, 2);
