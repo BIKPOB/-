@@ -257,10 +257,33 @@ class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost, 
     currentSpeed=Platform.isWindows && connects==1 ? 2000000 : connects==1 ? 200000 : (rejectReserve && connects==2 ? 100000 : 2000000);
     controller.add(EngineEvent(ConnectionState.connected,'reserve fixture',true,currentSpeed,null,true));
   }
+  Future<void> beforeNativeSwitch() async {}
   @override Future<String> resolveCandidate(String host) async => host;
   @override Future<void> startCandidates(String configuration) async {}
   @override Future<void> startReserveCandidates(String configuration) async {}
   @override Future<void> stopCandidates() async {}
+}
+mixin WindowsReserveHandover on ReserveEngine implements NativeHandoverHost, TrafficGateHost {
+  bool _gateActive = false;
+  @override bool get trafficGateActive => _gateActive;
+  @override Future<void> switchTunnel(VpnServer server) async {
+    await beforeNativeSwitch();
+    if (disconnects < connects) disconnects++;
+    connects++;
+    chosen.add(server.host);
+    currentSpeed = rejectReserve && server.host == '9.9.9.9' ? 100000 : 2000000;
+    _gateActive = true;
+    controller.add(EngineEvent(ConnectionState.connected, 'WFP gate HTTPS verified', true, currentSpeed, 100, true));
+  }
+  @override Future<Map<String, dynamic>> probeHandoverTunnel({required bool quick}) async =>
+      {'delay': 100, 'latencyMs': 100, 'quality': true, 'httpsVerified': true, 'bytesPerSecond': currentSpeed};
+  @override Future<void> releaseTrafficGate() async {
+    if (!_gateActive) return;
+    _gateActive = false;
+  }
+}
+class WindowsReserveEngine extends ReserveEngine with WindowsReserveHandover {
+  WindowsReserveEngine({super.rejectReserve});
 }
 class PhysicalHealthEngine extends ReserveEngine {
   bool foreign = false;
@@ -276,7 +299,12 @@ class DelayedRecoveryEngine extends ReserveEngine {
     if (connects == 1) { recoveryStarted.complete(); await releaseRecovery.future; }
     await super.connect(server, credentials);
   }
+  @override Future<void> beforeNativeSwitch() async {
+    if (!recoveryStarted.isCompleted) recoveryStarted.complete();
+    await releaseRecovery.future;
+  }
 }
+class WindowsDelayedRecoveryEngine extends DelayedRecoveryEngine with WindowsReserveHandover {}
 class ReserveLabFixture extends CandidateLab {
   ReserveLabFixture(this.engine,{this.gate}):super(ReserveHostAdapter(engine));
   final ReserveEngine engine;
@@ -1179,7 +1207,7 @@ void main() {
 
   for(final reject in [false,true]) {
     test('automatic idle handover switches once, with rollback on failed verification: $reject',() async {
-      final engine=ReserveEngine(rejectReserve:reject);
+      final engine=Platform.isWindows ? WindowsReserveEngine(rejectReserve:reject) : ReserveEngine(rejectReserve:reject);
       final other=VpnServer.fromJson({...server.toJson(),'id':'reserve','host':'9.9.9.9',
         'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
       final lab=ReserveLabFixture(engine);
@@ -1216,7 +1244,7 @@ void main() {
   }
   for (final event in [ConnectionState.error, ConnectionState.disconnected]) {
     test('hard drop activates saved reserve while desktop window is hidden: $event', () async {
-      final engine = ReserveEngine();
+      final engine = Platform.isWindows ? WindowsReserveEngine() : ReserveEngine();
       final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
         'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
       final lab = ReserveLabFixture(engine);
@@ -1255,7 +1283,7 @@ void main() {
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('manual disconnect during reserve activation stops the late connection', () async {
-    final engine = DelayedRecoveryEngine();
+    final engine = Platform.isWindows ? WindowsDelayedRecoveryEngine() : DelayedRecoveryEngine();
     final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
       'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(), baselineMonitor: IdleBaselineMonitor(),
@@ -1291,7 +1319,7 @@ void main() {
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('manual disconnect during reserve search cannot reconnect',() async {
-    final engine=ReserveEngine(),gate=Completer<void>();
+    final engine=Platform.isWindows ? WindowsReserveEngine() : ReserveEngine(),gate=Completer<void>();
     final other=VpnServer.fromJson({...server.toJson(),'id':'reserve','host':'9.9.9.9',
       'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
     final lab=ReserveLabFixture(engine,gate:gate);
