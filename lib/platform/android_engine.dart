@@ -252,6 +252,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         if (token == _epoch) {
           _starting = false;
           _verified = false;
+          _emit(ConnectionState.error, 'Смена WireGuard/AWG peer не подтверждена; требуется восстановление прежней конфигурации');
         }
         rethrow;
       }
