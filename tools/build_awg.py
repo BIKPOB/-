@@ -60,8 +60,14 @@ method = '''
         }
         if (!resolved)
             throw new IllegalStateException("Could not resolve all new peer endpoints");
-        if (!awgSetConfig(currentTunnelHandle, config.toAwgUserspaceString()))
-            throw new IllegalStateException("AmneziaWG rejected the in-place configuration");
+        final String previousSettings = currentConfig.toAwgUserspaceString();
+        if (!awgSetConfig(currentTunnelHandle, config.toAwgUserspaceString())) {
+            // IpcSet may have applied earlier lines before rejecting a later one.
+            // Restore the last committed configuration before returning failure.
+            if (!awgSetConfig(currentTunnelHandle, previousSettings))
+                throw new IllegalStateException("New config failed and previous AmneziaWG config could not be restored");
+            throw new IllegalStateException("AmneziaWG rejected the in-place configuration; previous config restored");
+        }
         currentConfig = config;
     }
 
