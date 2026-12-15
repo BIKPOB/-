@@ -1096,7 +1096,7 @@ class VpnViewModel extends ChangeNotifier {
             ...usable.map((f)=>f.server),
             ...recoveryRanked.where((s)=>!confirmed.contains(ConnectionStrategy.profileKey(s)) && !failed.contains(ConnectionStrategy.profileKey(s))),
             ...recoveryRanked.where((s)=>failed.contains(ConnectionStrategy.profileKey(s))),
-          ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 32 : 16).toList();
+          ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 8 : 16).toList();
         }
         autoAttemptReports.add('Прокси: в выборке ${proxyPool.length}, результатов ${findings.length}, '
           'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? 8 : 6}; '
