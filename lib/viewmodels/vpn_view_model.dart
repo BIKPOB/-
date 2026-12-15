@@ -1422,6 +1422,11 @@ class VpnViewModel extends ChangeNotifier {
       if (!await waitForVerified(restoring: true)) {
         throw StateError('Предыдущий WireGuard/AWG peer не подтвердил HTTPS после отката');
       }
+      measuredBytesPerSecond = currentSpeed > 0 ? currentSpeed : null;
+      if (Platform.isWindows && engine is TrafficGateHost &&
+          (engine as TrafficGateHost).trafficGateActive) {
+        await (engine as TrafficGateHost).releaseTrafficGate();
+      }
     }
 
     try {
@@ -1466,6 +1471,10 @@ class VpnViewModel extends ChangeNotifier {
         return;
       }
       _handoverPolicy.beginSwitch(now);
+      if (Platform.isWindows && engine is TrafficGateHost &&
+          (engine as TrafficGateHost).trafficGateActive) {
+        await (engine as TrafficGateHost).releaseTrafficGate();
+      }
       measuredBytesPerSecond = speed;
       connectionVerified = true;
       internetVerified = true;
@@ -1642,6 +1651,10 @@ class VpnViewModel extends ChangeNotifier {
           final ok=await activate(candidate.server);
           if (!allowed()) return;
           if (ok) {
+            if (Platform.isWindows && engine is TrafficGateHost &&
+                (engine as TrafficGateHost).trafficGateActive) {
+              await (engine as TrafficGateHost).releaseTrafficGate();
+            }
             reserveStatus = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive
                 ? 'Резерв проверен; трафик будет выпущен после быстрой проверки при первом обращении'
                 : 'Переход подтверждён за ${watch.elapsed.inSeconds} с; пауза переключений 10 минут';
@@ -1649,7 +1662,12 @@ class VpnViewModel extends ChangeNotifier {
           else {
             _handoverPolicy.failed(candidate.server.profile,_reserveNow());
             reserveStatus='Резерв не подтвердился; одна попытка возврата'; _notify();
-            final restored=await activate(previous);
+            var restored=await activate(previous);
+            if (restored && Platform.isWindows && engine is TrafficGateHost &&
+                (engine as TrafficGateHost).trafficGateActive) {
+              try { await (engine as TrafficGateHost).releaseTrafficGate(); }
+              catch (_) { restored=false; }
+            }
             if (!allowed()) return;
             reserveStatus=restored?'Возврат подтверждён; автоматические переходы на паузе':'Возврат не подтверждён; автоматические переходы остановлены';
             if (!restored) reserveEnabled=false;
