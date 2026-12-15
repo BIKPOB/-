@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <fwpmu.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <rpcdce.h>
 #include <iostream>
 #include <cstdlib>
