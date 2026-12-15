@@ -62,7 +62,7 @@ switch ($Operation) {
   $forwarding=@(Get-NetIPInterface -InterfaceIndex $a.ifIndex -ErrorAction Stop | Where-Object Forwarding -eq Enabled).Count -gt 0
   $linkMbps=[int]([double]$a.ReceiveLinkSpeed / 1000000)
   if($linkMbps -le 0){$linkMbps=$null}
-  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
+  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
  }
  'tunnel' {
   $a=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
