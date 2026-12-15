@@ -165,8 +165,15 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
 
   @override Future<void> switchTunnel(VpnServer server) async {
     if (_active && !_stopping && _activeServer?.profile == server.profile) {
-      final current = await probeTunnel();
-      if ((current['delay'] as num? ?? -1) >= 0 && current['httpsVerified'] == true) return;
+      final current = await probeHandoverTunnel(quick: true);
+      if ((current['delay'] as num? ?? -1) >= 0 && current['httpsVerified'] == true) {
+        _emit(ConnectionState.connected, 'Текущий профиль восстановлен и повторно проверен',
+            quality: current['quality'] == true,
+            speed: (current['bytesPerSecond'] as num?)?.toInt(),
+            latencyMs: (current['latencyMs'] as num?)?.toInt(),
+            httpsVerified: true);
+        return;
+      }
     }
     if (!_active || _stopping || _switching) throw StateError('Для смены нужен активный VPN');
     final previous = _activeServer;
