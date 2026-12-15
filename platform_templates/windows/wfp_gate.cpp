@@ -314,8 +314,15 @@ int wmain(int argc, wchar_t** argv) {
     // them; startup cleanup removes any stale gate left by an interrupted session.
     std::wcout << L"READY" << std::endl;
     std::wstring command;
-    while (std::getline(std::wcin, command)) {
-        if (command == L"release") break;
+    for (;;) {
+        if (std::getline(std::wcin, command)) {
+            if (command == L"release") break;
+        } else {
+            // EOF means the UI crashed or its pipe was closed unexpectedly.
+            // Do not interpret that as permission to release the persistent gate.
+            std::wcin.clear();
+            Sleep(1000);
+        }
     }
     status = FwpmTransactionBegin0(engine, 0);
     if (status == ERROR_SUCCESS) {
