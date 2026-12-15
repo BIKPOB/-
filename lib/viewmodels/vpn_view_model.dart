@@ -339,7 +339,7 @@ class VpnViewModel extends ChangeNotifier {
   }
   Future<void> _refreshPolicy() async {
     final last=DateTime.fromMillisecondsSinceEpoch((_labStorage['policyTime'] as num?)?.toInt()??0);
-    if(DateTime.now().difference(last)<const Duration(hours:6)) return;
+    if(_policy.version >= 2 && DateTime.now().difference(last)<const Duration(hours:6)) return;
     _labStorage['policyTime']=DateTime.now().millisecondsSinceEpoch;
     try {
       final text=await SelectionPolicy.fetch();final next=SelectionPolicy.parse(text);
@@ -1712,7 +1712,7 @@ class VpnViewModel extends ChangeNotifier {
       try {
         final raw=await store.loadNetworkLab();
         if(raw!=null) { _labStorage=Map<String,dynamic>.from(jsonDecode(raw) as Map); _featureStats = null; }
-        if(_labStorage['policy'] is String) _policy=SelectionPolicy.parse(_labStorage['policy'] as String);
+        if(_labStorage['policy'] is String) { final saved=SelectionPolicy.parse(_labStorage['policy'] as String); if(saved.version >= 2) _policy=saved; }
         final context=await _network();
         for(final entry in _labStorage['analyses'] as List? ?? []) {
           final a=NetworkAnalysis.fromJson(Map<String,dynamic>.from(entry as Map));
