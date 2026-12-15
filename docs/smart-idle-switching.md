@@ -141,3 +141,15 @@ have an in-place handover.
 | Unknown-current-speed margin | 25% above target |
 | Handover cooldown | 10 min |
 | Maximum handovers | 2/hour |
+
+## Quick-search compatibility probes
+
+The quick first-wins candidate screen now races four HTTPS controls in parallel:
+Google static connectivity, Cloudflare connectivity, Google connectivity, and
+Apple's documented success page. A candidate is accepted only when a real TLS
+and HTTP response is received through its local proxy. This improves the chance
+of recognizing a usable route when a network permits only a subset of ordinary
+HTTPS destinations; it does not bypass a whitelist or make an unreachable VPN
+server reachable. The normal/deep screening path retains the smaller two-host
+race to limit extra requests. A proxy-only result remains provisional until the
+actual system VPN route is verified.
