@@ -39,6 +39,8 @@ PersistentKeepalive = 25
     private class Fake : WgDriver {
         var failStart = false
         var failStop = false
+        var failReconfigure = false
+        var reconfigureCount = 0
         var handshake: (() -> Unit)? = null
         var config: Config? = null
         override fun start(config: Config, handshake: () -> Unit) {
@@ -46,6 +48,10 @@ PersistentKeepalive = 25
             this.config = config; this.handshake = handshake
         }
         override fun stop() { if (failStop) throw IllegalStateException("test-only") }
+        override fun reconfigure(config: Config) {
+            if (failReconfigure) throw IllegalStateException("test-only")
+            this.config = config; reconfigureCount++
+        }
     }
     private fun waitFor(reply: Reply) {
         val deadline = System.nanoTime() + 5_000_000_000L
@@ -91,6 +97,27 @@ PersistentKeepalive = 25
             assertNotEquals("disconnected", controller.state)
             fake.failStop = false
             val retryStop = Reply(); controller.stop(retryStop); waitFor(retryStop)
+            assertEquals("disconnected", controller.state)
+        } finally { controller.closeForTest() }
+    }
+    @Test fun reconfigureKeepsTheExistingTunnelConnected() {
+        val fake = Fake()
+        val controller = WgController(RuntimeEnvironment.getApplication()) { _, _ -> fake }
+        try {
+            val start = Reply(); controller.connect(profile, start); waitFor(start)
+            fake.handshake!!.invoke(); shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("connected", controller.state)
+            val next = profile.replace("192.0.2.1:51820", "192.0.2.2:51820")
+            val change = Reply(); controller.reconfigure(next, change); waitFor(change)
+            assertNull(change.code)
+            assertEquals(1, fake.reconfigureCount)
+            assertTrue(fake.config!!.toAwgUserspaceString().contains("endpoint=192.0.2.2:51820"))
+            assertEquals("connected", controller.state)
+            fake.failReconfigure = true
+            val failed = Reply(); controller.reconfigure(profile, failed); waitFor(failed)
+            assertEquals("WG_RECONFIGURE", failed.code)
+            assertEquals("connected", controller.state)
+            val stop = Reply(); controller.stop(stop); waitFor(stop)
             assertEquals("disconnected", controller.state)
         } finally { controller.closeForTest() }
     }
