@@ -45,6 +45,8 @@ method = '''
             throw new IllegalStateException("Tunnel is not active");
         if (config == null)
             throw new IllegalArgumentException("Missing tunnel configuration");
+        if (currentConfig == null)
+            throw new IllegalStateException("Current tunnel configuration is unavailable for rollback");
         boolean resolved = false;
         for (int i = 0; i < DNS_RESOLUTION_RETRIES; ++i) {
             resolved = true;
