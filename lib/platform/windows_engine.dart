@@ -15,7 +15,7 @@ import '../core/xray_failure.dart';
 import 'windows_probe.dart';
 import '../core/site_bypass.dart';
 
-class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, ReserveCandidateHost, SiteBypassHost, QuickProbeSupport {
+class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, ReserveCandidateHost, SiteBypassHost, QuickProbeSupport, NativeHandoverHost, TrafficGateHost {
   bool _quickProbe = false;
   @override void setQuickProbe(bool value) { _quickProbe = value; }
   final _events = StreamController<EngineEvent>.broadcast();
@@ -32,6 +32,11 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     _bypassSites = normalized;
   }
   Process? _xray;
+  Process? _wfpGateProcess;
+  StreamSubscription<String>? _wfpGateOutput;
+  bool _wfpGateActive = false, _switching = false;
+  VpnServer? _activeServer;
+  @override bool get trafficGateActive => _wfpGateActive;
   bool _active = false, _stopping = false;
   int _epoch = 0;
   XraySessionLog _log = XraySessionLog();
@@ -70,9 +75,138 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     final value = r.stdout.toString().trim();
     return value.isEmpty ? {} : Map<String, dynamic>.from(jsonDecode(value) as Map);
   }
+  Future<void> _installWfpGate() async {
+    if (_wfpGateActive) return;
+    final network = await _system('network');
+    final index = network['physicalInterfaceIndex'];
+    if (network['ambiguous'] != false || network['foreignVpn'] != false || index is! num || index.toInt() <= 0) {
+      throw StateError('WFP gate: физический интерфейс не определён однозначно');
+    }
+    final process = await Process.start(_file('quietvpn-wfp-gate.exe'), [
+      'install', '--interface-index', '${index.toInt()}',
+      '--allow', _file('xray.exe'), '--allow', _file('amneziawg.exe'),
+    ], runInShell: false);
+    _wfpGateProcess = process;
+    final ready = Completer<void>();
+    final error = StringBuffer();
+    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(error.write);
+    final output = process.stdout.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen(
+      (line) {
+        if (line.trim() == 'READY' && !ready.isCompleted) {
+          _wfpGateActive = true;
+          ready.complete();
+        } else if (line.startsWith('ERROR') && !ready.isCompleted) {
+          ready.completeError(StateError(line));
+        }
+      },
+      onError: (Object e) { if (!ready.isCompleted) ready.completeError(e); },
+      onDone: () { if (!ready.isCompleted) ready.completeError(StateError('WFP gate exited before READY')); },
+    );
+    _wfpGateOutput = output;
+    unawaited(process.exitCode.then((code) {
+      if (identical(_wfpGateProcess, process)) {
+        _wfpGateProcess = null;
+        _wfpGateActive = false;
+      }
+      if (!ready.isCompleted) ready.completeError(StateError('WFP gate failed ($code): ${error.toString()}'));
+    }));
+    try {
+      await ready.future.timeout(const Duration(seconds: 8));
+      if (!_wfpGateActive || !identical(_wfpGateProcess, process)) {
+        throw StateError('WFP gate exited immediately after installation');
+      }
+    } catch (_) {
+      process.kill();
+      try { await process.exitCode.timeout(const Duration(seconds: 3)); } catch (_) {}
+      await output.cancel();
+      if (identical(_wfpGateProcess, process)) _wfpGateProcess = null;
+      _wfpGateActive = false;
+      rethrow;
+    }
+  }
+
+  Future<void> _removeWfpGate() async {
+    final process = _wfpGateProcess;
+    _wfpGateProcess = null;
+    _wfpGateActive = false;
+    if (process != null) {
+      try {
+        process.stdin.writeln('release');
+        await process.stdin.flush();
+        await process.stdin.close();
+        await process.exitCode.timeout(const Duration(seconds: 5));
+      } catch (_) {
+        process.kill();
+        try { await process.exitCode.timeout(const Duration(seconds: 3)); } catch (_) {}
+      }
+    }
+    final output = _wfpGateOutput;
+    _wfpGateOutput = null;
+    await output?.cancel();
+  }
+
+  Future<bool> _connectAndVerify(VpnServer server) async {
+    final result = Completer<bool>();
+    final subscription = events.listen((event) {
+      if (result.isCompleted) return;
+      if (event.state == ConnectionState.connected) result.complete(event.httpsVerified);
+      if (event.state == ConnectionState.error) result.complete(false);
+    });
+    try {
+      await connect(server, null);
+      return await result.future.timeout(const Duration(seconds: 55));
+    } catch (_) {
+      return false;
+    } finally {
+      await subscription.cancel();
+    }
+  }
+
+  @override Future<void> switchTunnel(VpnServer server) async {
+    if (!_active || _stopping || _switching) throw StateError('Для смены нужен активный VPN');
+    final previous = _activeServer;
+    if (previous == null) throw StateError('Не сохранён профиль текущего VPN для отката');
+    if (server.protocol == 'wireguard' && _bypassSites.isNotEmpty) {
+      throw StateError('Очистите исключения сайтов перед переключением на WireGuard');
+    }
+    _switching = true;
+    await _installWfpGate();
+    try {
+      await disconnect();
+      if (_active || _stopping) throw StateError('Отключение прежнего туннеля не подтверждено');
+      if (!await _connectAndVerify(server)) throw StateError('Новый сервер не прошёл проверку HTTPS через VPN');
+      await _removeWfpGate();
+      _emit(ConnectionState.connected, 'Автопереключение подтверждено · WFP gate снят', httpsVerified: true);
+    } catch (error) {
+      var restored = false;
+      try {
+        if (_active) await disconnect();
+        if (!_active && !_stopping) restored = await _connectAndVerify(previous);
+      } catch (_) { restored = false; }
+      if (restored) {
+        await _removeWfpGate();
+        _emit(ConnectionState.connected, 'Новый сервер не прошёл проверку · прежний профиль восстановлен', httpsVerified: true);
+      } else {
+        _emit(ConnectionState.error, 'Переключение и откат не подтверждены. WFP продолжает блокировать прямой выход в интернет. ${error.runtimeType}');
+      }
+      rethrow;
+    } finally {
+      _switching = false;
+    }
+  }
+
+  @override Future<void> releaseTrafficGate() async {
+    if (!_wfpGateActive) return;
+    if (!_active || _stopping) throw StateError('WFP gate останется включённым до подтверждения VPN или отключения');
+    final result = await probeTunnel();
+    if ((result['delay'] as num? ?? -1) < 0 || result['httpsVerified'] != true) {
+      throw StateError('Нельзя снять WFP gate: HTTPS через VPN не подтверждён');
+    }
+    await _removeWfpGate();
+  }
   Future<void> _verifyBundle() async {
     final manifest = jsonDecode(await File(_file('SHA256.json')).readAsString()) as Map;
-    for (final name in ['xray.exe', 'amneziawg.exe', 'wintun.dll', 'network.ps1']) {
+    for (final name in ['xray.exe', 'amneziawg.exe', 'wintun.dll', 'network.ps1', 'quietvpn-wfp-gate.exe']) {
       final file = File(_file(name));
       if (!await file.exists() || sha256.convert(await file.readAsBytes()).toString() != manifest[name]) {
         throw StateError('Файлы VPN повреждены. Переустановите Quiet VPN.');
@@ -191,7 +325,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     }
     await _verifyBundle();
     if (token != _epoch) return;
-    _protocol = profile.protocol; _active = true; _log = XraySessionLog();
+    _protocol = profile.protocol; _active = true; _activeServer = server; _log = XraySessionLog();
     _emit(ConnectionState.connecting, 'Windows: запуск ${profile.protocol}');
     try {
       if (profile.protocol == 'wireguard') {
@@ -290,7 +424,9 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       final config = File('$_privateDir\\QuietVPN-AWG.conf');
       if (await config.exists()) await config.delete();
       _active = false;
+      _activeServer = null;
       _emit(ConnectionState.disconnected, 'VPN отключён');
+      if (!_switching) await _removeWfpGate();
     } finally { _stopping = false; }
   }
   @override Future<NetworkContext> readNetwork() async => NetworkContext.fromMap(await _system('network'));
