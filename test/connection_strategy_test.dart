@@ -11,7 +11,7 @@ void main() {
     final queue = ConnectionStrategy.tunnelQueue([], pool, deep: true,
       priority: (_) => 0, screened: pool.take(6).map(ConnectionStrategy.profileKey).toSet());
     expect(queue.take(4).map((s) => s.host), pool.skip(6).map((s) => s.host));
-    expect(queue.length, 8);
+    expect(queue.length, 10);
     expect(queue.map(ConnectionStrategy.profileKey).toSet().length, 8);
   });
   test('proven alternative wins; protected candidates get two exploration slots', () {
@@ -34,14 +34,14 @@ void main() {
     for (final verified in [pool.take(0).toList(), [pool.last]]) {
       final queue = ConnectionStrategy.tunnelQueue(verified, pool,
         deep: true, priority: (_) => 0);
-      expect(queue.length, 8);
+      expect(queue.length, 12);
       expect(queue.map((s) => s.profile).toSet().length, 8);
       if (verified.isNotEmpty) expect(queue.first, pool.last);
     }
     expect(ConnectionStrategy.tunnelQueue([], pool.take(3).toList(),
       deep: true, priority: (_) => 0).length, 3);
     expect(ConnectionStrategy.tunnelQueue([pool.last], pool,
-      deep: false, priority: (_) => 0).length, 6);
+      deep: false, priority: (_) => 0).length, 12);
   });
   test('deep WireGuard fallback keeps eight distinct configurations', () {
     final pool = [for (var i = 0; i < 10; i++) VpnServer(
@@ -50,10 +50,10 @@ void main() {
       profile: '# public config\n[Interface]\nPrivateKey = fixture-$i', source: 'same-source')];
     final queue = ConnectionStrategy.tunnelQueue([], [...pool, ...pool],
       deep: true, priority: (_) => 0);
-    expect(queue.length, 8);
+    expect(queue.length, 12);
     expect(queue.map((s) => s.profile).toSet().length, 8);
     expect(ConnectionStrategy.tunnelQueue([], pool,
-      deep: false, priority: (_) => 0).length, 6);
+      deep: false, priority: (_) => 0).length, 10);
   });
   test('Xray reason does not expose log credentials or addresses', () {
     const raw = 'failed to build > invalid "password": SECRET at private.example';
