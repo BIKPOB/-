@@ -246,7 +246,7 @@ void main() {
     final restored = AdaptiveSelector.decode(jsonEncode(legacy));
     expect(restored.journal.length, 1);
     expect(restored.samples, 0);
-    expect(restored.recentSpeed(server, wifi), 120000);
+    expect(restored.recentSpeed(server, wifi, now: DateTime.utc(2026, 12, 15, 12)), 120000);
   });
 
 }
