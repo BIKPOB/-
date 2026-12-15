@@ -221,6 +221,14 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       if (!await _connectAndVerify(server) || !_wfpGateActive) throw StateError('Новый сервер или WFP gate не прошли проверку');
       _emit(ConnectionState.connected, 'Автопереключение подтверждено · WFP gate удерживается до финального допуска', httpsVerified: true);
     } catch (error) {
+      if (_wfpGateLost && !_wfpGateActive) {
+        try {
+          await _installWfpGate();
+        } catch (_) {
+          _emit(ConnectionState.error, 'WFP gate потерян и не может быть восстановлен; переключение остановлено');
+          rethrow;
+        }
+      }
       var restored = false;
       try {
         if (_active) await disconnect();
