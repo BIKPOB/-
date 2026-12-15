@@ -574,6 +574,7 @@ class VpnViewModel extends ChangeNotifier {
       if (_disposed || startedEpoch != _autoEpoch) return;
       for (var round=1; round<=rounds; round++) {
         if (_disposed || !DateTime.now().isBefore(_searchDeadline!)) break;
+        reports.add('Раунд $round/$rounds · ${deep ? "глубокий" : "быстрый"} подбор');
         searchProgress.beginRound(round);
         _roundCanContinue = false;
         final visited = _searchVisited.length;
@@ -625,7 +626,6 @@ class VpnViewModel extends ChangeNotifier {
             break;
           }
         }
-        reports.add('Раунд $round/$rounds · ${deep ? "глубокий" : "быстрый"} подбор');
         reports.addAll(autoAttemptReports);
         if (_disposed || _autoEpoch != expectedEpoch || !_roundCanContinue ||
             _nativeNeedsStop || _searchVisited.length == visited) { break; }
