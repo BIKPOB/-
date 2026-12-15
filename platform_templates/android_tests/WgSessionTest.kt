@@ -40,6 +40,8 @@ PersistentKeepalive = 25
         var failStart = false
         var failStop = false
         var failReconfigure = false
+        var startCount = 0
+        var stopCount = 0
         var reconfigureCount = 0
         var handshake: (() -> Unit)? = null
         var config: Config? = null
@@ -47,7 +49,7 @@ PersistentKeepalive = 25
             if (failStart) throw UnsatisfiedLinkError("test-only")
             this.config = config; this.handshake = handshake
         }
-        override fun stop() { if (failStop) throw IllegalStateException("test-only") }
+        override fun stop() { if (failStop) throw IllegalStateException("test-only"); stopCount++ }
         override fun reconfigure(config: Config) {
             if (failReconfigure) throw IllegalStateException("test-only")
             this.config = config; reconfigureCount++
@@ -111,6 +113,8 @@ PersistentKeepalive = 25
             val change = Reply(); controller.reconfigure(next, change); waitFor(change)
             assertNull(change.code)
             assertEquals(1, fake.reconfigureCount)
+            assertEquals(1, fake.startCount)
+            assertEquals(0, fake.stopCount)
             assertTrue(fake.config!!.toAwgUserspaceString().contains("endpoint=192.0.2.2:51820"))
             assertEquals("connected", controller.state)
             fake.failReconfigure = true
