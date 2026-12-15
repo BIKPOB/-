@@ -1,7 +1,7 @@
 name: Build Windows installer
 on:
   push:
-    paths: ['assets/**', 'lib/**', 'test/**', 'tools/**', 'platform_templates/**', 'pubspec*', '.github/workflows/windows.yml', 'docs/windows*']
+    paths: ['assets/**', 'lib/**', 'test/**', 'tools/**', 'platform_templates/**', 'pubspec*', 'docs/releases/**', '.github/workflows/windows.yml', 'docs/windows*']
   pull_request:
   workflow_dispatch:
 permissions:
