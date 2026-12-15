@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/data/public_catalog.dart';
+import 'package:quiet_vpn/core/models.dart';
 const uuid = '12345678-1234-1234-1234-123456789abc';
 void main() {
   test('bundled recovery feed retains only valid supported candidates, never ping proofs', () {
