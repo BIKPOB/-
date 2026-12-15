@@ -436,6 +436,12 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       if (token == _epoch) _emit(ConnectionState.error, 'Windows VPN: ${e is StateError ? e.message : e.runtimeType}');
     }
   }
+  @override Future<Map<String, dynamic>> probeHandoverTunnel({required bool quick}) async {
+    if (!_active || _stopping) return {'delay': -1, 'quality': false, 'detail': 'VPN выключен'};
+    final info = await _system('tunnel');
+    if (info['ready'] != true) return {'delay': -1, 'quality': false, 'detail': 'Нет интерфейса VPN'};
+    return _probe.measure(info['address'] as String, quick: quick);
+  }
   @override Future<Map<String, dynamic>> probeTunnel() async {
     if (!_active || _stopping) return {'delay': -1, 'quality': false, 'detail': 'VPN выключен'};
     final info = await _system('tunnel');
