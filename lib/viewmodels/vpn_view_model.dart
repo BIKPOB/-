@@ -1490,6 +1490,19 @@ class VpnViewModel extends ChangeNotifier {
           }
         } catch (_) {}
       }
+      if (_disposed || state == ConnectionState.disconnected || activeServer == null) {
+        reserveStatus = 'Переключение отменено пользователем · VPN отключён';
+        return;
+      }
+      try {
+        if (!context.sameConnection(await _network())) {
+          reserveStatus = 'Сеть изменилась · откат через прежнюю сеть отменён';
+          return;
+        }
+      } catch (_) {
+        reserveStatus = 'Физическая сеть не подтверждена · откат отменён';
+        return;
+      }
       reserveStatus = 'Резервный профиль не прошёл проверку · возвращаем прежний';
       _notify();
       try {
