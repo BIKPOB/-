@@ -4,7 +4,9 @@ $engines=Join-Path (Resolve-Path $Bundle) 'engines'
 $helper=Join-Path $engines 'quietvpn-wfp-gate.exe'
 if(!(Test-Path $helper)){throw 'WFP gate helper missing from Windows bundle'}
 $network=& (Join-Path $engines 'network.ps1') -Operation network | ConvertFrom-Json
-if($network.ambiguous -or $network.foreignVpn -or !$network.physicalInterfaceIndex){throw 'A unique physical interface is required for WFP gate test'}
+if($network.ambiguous -or $network.foreignVpn -or !$network.physicalInterfaceIndex){throw 'A unique physical route is required for WFP gate test'}
+$indices=@($network.physicalInterfaceIndices | Where-Object {$_ -gt 0})
+if(!$indices.Count){$indices=@($network.physicalInterfaceIndex)}
 function Test-DirectTcp {
  $client=[Net.Sockets.TcpClient]::new()
  try {
@@ -20,7 +22,11 @@ $start.UseShellExecute=$false
 $start.RedirectStandardInput=$true
 $start.RedirectStandardOutput=$true
 $start.RedirectStandardError=$true
-foreach($arg in @('install','--interface-index',[string]$network.physicalInterfaceIndex,'--allow',(Join-Path $engines 'xray.exe'),'--allow',(Join-Path $engines 'amneziawg.exe'))){[void]$start.ArgumentList.Add($arg)}
+$argsList=[Collections.Generic.List[string]]::new()
+[void]$argsList.Add('install')
+foreach($index in $indices){[void]$argsList.Add('--interface-index');[void]$argsList.Add([string]$index)}
+foreach($arg in @('--allow',(Join-Path $engines 'xray.exe'),'--allow',(Join-Path $engines 'amneziawg.exe'))){[void]$argsList.Add($arg)}
+foreach($arg in $argsList){[void]$start.ArgumentList.Add($arg)}
 $p=[Diagnostics.Process]::new()
 $p.StartInfo=$start
 if(!$p.Start()){throw 'Could not start WFP gate helper'}
