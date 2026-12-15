@@ -36,13 +36,23 @@ jni_java.write_text(text)
 backend_java = vendor/'tunnel/src/main/java/org/amnezia/awg/backend/GoBackend.java'
 text = backend_java.read_text()
 method = '''
+    private void protectCurrentSockets() throws Exception {
+        final VpnService service = vpnService.get(0, TimeUnit.NANOSECONDS);
+        final int socket4 = awgGetSocketV4(currentTunnelHandle);
+        final int socket6 = awgGetSocketV6(currentTunnelHandle);
+        if (socket4 >= 0 && !service.protect(socket4))
+            throw new IllegalStateException("Could not protect AmneziaWG IPv4 socket");
+        if (socket6 >= 0 && !service.protect(socket6))
+            throw new IllegalStateException("Could not protect AmneziaWG IPv6 socket");
+    }
+
     private boolean sameTunBuilderConfig(final Config oldConfig, final Config newConfig) {
         if (!oldConfig.getInterface().getAddresses().equals(newConfig.getInterface().getAddresses()) ||
             !oldConfig.getInterface().getDnsServers().equals(newConfig.getInterface().getDnsServers()) ||
             !oldConfig.getInterface().getDnsSearchDomains().equals(newConfig.getInterface().getDnsSearchDomains()) ||
             !oldConfig.getInterface().getExcludedApplications().equals(newConfig.getInterface().getExcludedApplications()) ||
             !oldConfig.getInterface().getIncludedApplications().equals(newConfig.getInterface().getIncludedApplications()) ||
-            oldConfig.getInterface().getMtu().orElse(1280) != newConfig.getInterface().getMtu().orElse(1280) ||
+            oldConfig.getInterface().getMtu().orElse(1280).intValue() != newConfig.getInterface().getMtu().orElse(1280).intValue() ||
             oldConfig.getPeers().size() != newConfig.getPeers().size())
             return false;
         // Android's VPN.Builder owns interface addresses and routes. Changing
@@ -89,6 +99,16 @@ method = '''
             if (!awgSetConfig(currentTunnelHandle, previousSettings))
                 throw new IllegalStateException("New config failed and previous AmneziaWG config could not be restored");
             throw new IllegalStateException("AmneziaWG rejected the in-place configuration; previous config restored");
+        }
+        try {
+            protectCurrentSockets();
+        } catch (Exception protectError) {
+            if (!awgSetConfig(currentTunnelHandle, previousSettings))
+                throw new IllegalStateException("Socket protection failed and previous AmneziaWG config could not be restored", protectError);
+            try { protectCurrentSockets(); } catch (Exception rollbackProtectError) {
+                protectError.addSuppressed(rollbackProtectError);
+            }
+            throw new IllegalStateException("New AmneziaWG sockets could not be protected; previous config restored", protectError);
         }
         currentConfig = config;
     }
