@@ -1228,7 +1228,7 @@ void main() {
           expect(vm.state,ConnectionState.connected);
           expect(vm.connectionVerified,true);
           expect(vm.reserveStatus,contains(reject ? 'восстановлен' : 'переключён'));
-          expect(engine.trafficGateActive,isFalse,reason:'WFP gate must release only after verified candidate or rollback');
+          expect((engine as TrafficGateHost).trafficGateActive,isFalse,reason:'WFP gate must release only after verified candidate or rollback');
         } else {
           final expectedConnects=reject?3:2;
           for(var i=0;i<500 && engine.connects<expectedConnects;i++) {
