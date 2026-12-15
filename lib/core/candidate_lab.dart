@@ -74,13 +74,24 @@ class CandidateLab {
   final NetworkAnalyzer _probe;
   int _epoch=0;
   Future<void>? _pending;
-  Future<int> _raceHttps(int port, Duration timeout) async {
+  /// Quick mode checks a small, diverse HTTPS control set in parallel. This
+  /// helps distinguish a dead proxy from a network that permits only a subset
+  /// of destinations. It is a compatibility probe, not a way to tunnel through
+  /// an allowlist: the VPN endpoint itself must still be reachable.
+  static const quickControlUrls = <String>[
+    'https://www.gstatic.com/generate_204',
+    'https://cp.cloudflare.com/generate_204',
+    'https://www.google.com/generate_204',
+    'https://www.apple.com/library/test/success.html',
+  ];
+
+  Future<int> _raceHttps(int port, Duration timeout, {bool expanded = false}) async {
     final result=Completer<int>();
     final kinds=<String>[];
-    for (final address in [
-      'https://www.gstatic.com/generate_204',
-      'https://cp.cloudflare.com/generate_204',
-    ]) {
+    final addresses = expanded
+        ? quickControlUrls
+        : quickControlUrls.take(2);
+    for (final address in addresses) {
       unawaited(() async {
         try {
           final latency=await _probe.https(Uri.parse(address),proxyPort:port,timeout:timeout);
@@ -213,7 +224,7 @@ class CandidateLab {
               // not via the application's direct resolver. Both independent controls
               // race: a dead server no longer waits out one timeout before the second.
               final latency = recovery || !healthOnly
-                  ? await _raceHttps(e.port,timeout)
+                  ? await _raceHttps(e.port,timeout,expanded:fastFirst)
                   : await _sequentialHttps(e.port,timeout);
               if(live() && accepting) {
                 if (healthOnly) { record(CandidateResult(e.server,latency,[],null)); }
