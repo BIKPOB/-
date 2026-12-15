@@ -18,7 +18,7 @@ class ConnectionStrategy {
         ...fallback.where((s) => !screened.contains(profileKey(s))),
         ...fallback.where((s) => screened.contains(profileKey(s)))]
         .where((s) => seen.add(profileKey(s)))
-        .take(deep ? 8 : 6).toList();
+        .take(deep ? 24 : 12).toList();
   }
 
   static bool protectedVless(VpnServer server) {
