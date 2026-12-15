@@ -93,6 +93,13 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       arguments.addAll(['--interface-index', '$interfaceIndex']);
     }
     arguments.addAll(['--allow', _file('xray.exe'), '--allow', _file('amneziawg.exe')]);
+    final endpointAddresses = _preResolvedEndpoints.values.toSet();
+    if (endpointAddresses.isEmpty) {
+      throw StateError('WFP gate: адреса обоих VPN endpoint не разрешены до переключения');
+    }
+    for (final address in endpointAddresses) {
+      arguments.addAll(['--allow-ip', address]);
+    }
     final process = await Process.start(_file('quietvpn-wfp-gate.exe'), arguments, runInShell: false);
     _wfpGateProcess = process;
     final ready = Completer<void>();
