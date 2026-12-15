@@ -158,7 +158,9 @@ class CandidateLab {
     try {
       if(!await validRoute()) throw StateError('Маршрут изменился до проверки');
       final pool=candidates.where((s)=>s.protocol!='wireguard').take(deep?policy.deepCandidates:policy.fastCandidates).toList();
-      final groupSize=metered ? meteredHandshakeGroup : handshakeGroup;
+      // Recovery is a latency-only health sweep: keep its first batch small,
+      // so a successful batch stops the sweep without probing an oversized queue.
+      final groupSize=recovery ? 6 : (metered ? meteredHandshakeGroup : handshakeGroup);
       final timeout=recovery ? const Duration(seconds:3) : analysis?.candidateTimeout??const Duration(seconds:6);
       final rounds=deep || analysis?.extraSpeedSample==true?3:2;
       var speedTests=0, qualified=0;
