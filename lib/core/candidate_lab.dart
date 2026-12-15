@@ -62,7 +62,7 @@ String _kind(Object error) => error is _RaceFailure ? error.kinds.join('/') : '$
 /// sequential, so a server is never graded against traffic from the others.
 class CandidateLab {
   CandidateLab(this.host, {NetworkAnalyzer? probe, this.recovery = false, this.resolveCache, this.resolveScope = ''}) : _probe=probe??NetworkAnalyzer();
-  static const handshakeGroup = 12, meteredHandshakeGroup = 6;
+  static const handshakeGroup = 24, meteredHandshakeGroup = 12;
   /// After the first candidate passes in first-wins mode, others get this long to
   /// answer too, so the tunnel queue starts with a few verified servers, not one.
   static const firstWinsGrace = Duration(milliseconds:800);
