@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 interface WgDriver {
     fun start(config: Config, handshake: () -> Unit)
     fun stop()
+    fun reconfigure(config: Config) { throw UnsupportedOperationException("In-place reconfiguration is unavailable") }
     fun traffic(): Map<String, Long>? = null
 }
 
@@ -31,6 +32,10 @@ class NativeWgDriver(context: Context, disconnected: () -> Unit) : WgDriver {
     override fun start(config: Config, handshake: () -> Unit) {
         backend.setStatusCallback { connected -> if (connected) handshake() }
         backend.setState(tunnel, Tunnel.State.UP, config)
+    }
+    override fun reconfigure(config: Config) {
+        check(backend.getState(tunnel) == Tunnel.State.UP) { "Tunnel is not active" }
+        backend.setConfig(tunnel, config)
     }
     override fun traffic(): Map<String, Long> {
         val stats = backend.getStatistics(tunnel)
@@ -52,6 +57,7 @@ class WgController(private val context: Context,
     @Volatile private var driverGeneration = 0
     private var needsStop = false
     private var stopping = false
+    private var reconfigureGeneration = 0
     var sink: EventChannel.EventSink? = null
     var state = "disconnected"
         private set
@@ -117,6 +123,30 @@ class WgController(private val context: Context,
             result.error(code, message, null)
         }
     }
+    fun reconfigure(profile: String, result: MethodChannel.Result) {
+        if (state != "connected" || !needsStop || stopping) {
+            result.error("NOT_CONNECTED", "Для смены профиля нужен активный WireGuard-туннель", null)
+            return
+        }
+        val token = ++reconfigureGeneration
+        worker.execute {
+            try {
+                val config = Config.parse(ByteArrayInputStream(profile.toByteArray(Charsets.UTF_8)))
+                val active = driver ?: throw IllegalStateException("WireGuard backend is unavailable")
+                active.reconfigure(config)
+                main.post {
+                    if (token == reconfigureGeneration && !stopping && state == "connected") {
+                        notification.update(active.traffic())
+                        result.success(null)
+                    } else result.error("CANCELLED", "Смена профиля отменена", null)
+                }
+            } catch (_: LinkageError) {
+                main.post { if (token == reconfigureGeneration) result.error("WG_RECONFIGURE", "Ошибка нативного движка при смене профиля", null) }
+            } catch (_: Exception) {
+                main.post { if (token == reconfigureGeneration) result.error("WG_RECONFIGURE", "Движок не принял новую конфигурацию; текущий туннель сохранён", null) }
+            }
+        }
+    }
     fun stop(result: MethodChannel.Result) {
         generation++
         stopping = true
@@ -162,6 +192,13 @@ class WgBridge(private val activity: Activity) {
                 "stage" -> result.success(WgSession.state)
                 "traffic" -> WgSession.get(activity).traffic(result)
                 "stop" -> WgSession.get(activity).stop(result)
+                "reconfigure" -> {
+                    val text = call.argument<String>("profile")
+                    if (text == null || text.toByteArray(Charsets.UTF_8).size > 131072) {
+                        result.error("PROFILE", "Некорректный профиль", null); return
+                    }
+                    WgSession.get(activity).reconfigure(text, result)
+                }
                 "start" -> {
                     if (pending != null) { result.error("BUSY", "Ожидается разрешение VPN", null); return }
                     val text = call.argument<String>("profile")
