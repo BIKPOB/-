@@ -1274,7 +1274,8 @@ void main() {
       vm.setReserveEnabled(true); await vm.checkReserve();
       engine.controller.add(const EngineEvent(ConnectionState.error, 'lost'));
       await engine.recoveryStarted.future.timeout(const Duration(seconds: 2));
-      await vm.disconnect(); engine.releaseRecovery.complete();
+      await vm.disconnect();
+      if (!engine.releaseRecovery.isCompleted) engine.releaseRecovery.complete();
       for (var i=0; i<100 && vm.autoSelecting; i++) { await Future<void>.delayed(const Duration(milliseconds: 10)); }
       expect(vm.state, ConnectionState.disconnected); expect(vm.connectionVerified, false);
       expect(engine.connects, 2); expect(engine.disconnects, 2);
