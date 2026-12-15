@@ -66,6 +66,19 @@ void main() {
     expect(deep.length, 32);
     expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 32);
   });
+  test('restored protocol groups order WireGuard then Shadowsocks then VLESS', () {
+    final proxies = PublicCatalog.parse(
+      'vless://12345678-1234-1234-1234-123456789abc@vless.example:443?security=tls\\n'
+      'ss://aes-128-gcm:secret@ss.example:443').servers;
+    final wireguard = VpnServer(id:'wg',name:'WG',country:'Test',countryCode:'US',
+      host:'wg.example',port:51820,transport:'udp',
+      profile:'[Interface]\\nPrivateKey = fixture',source:'NiREvil/vless');
+    final queue = ConnectionStrategy.tunnelQueue(
+      [proxies.first], [...proxies, wireguard],
+      deep:false, priority:(_) => 0);
+    expect(queue.map((s) => s.protocol), ['wireguard','shadowsocks','vless']);
+  });
+
   test('Xray reason does not expose log credentials or addresses', () {
     const raw = 'failed to build > invalid "password": SECRET at private.example';
     expect(XrayFailure.explain(raw), 'Некорректный ключ REALITY');
