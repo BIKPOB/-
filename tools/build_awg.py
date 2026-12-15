@@ -30,7 +30,7 @@ jni_java = vendor/'tunnel/src/main/java/org/amnezia/awg/GoBackend.java'
 text = jni_java.read_text()
 text = replace_once(jni_java, text,
     '    public static native int awgTurnOn(String ifName, int tunFd, String settings);',
-    '    public static native int awgTurnOn(String ifName, int tunFd, String settings);\\n\\n    public static native boolean awgSetConfig(int handle, String settings);')
+    '    public static native int awgTurnOn(String ifName, int tunFd, String settings);\n\n    public static native boolean awgSetConfig(int handle, String settings);')
 jni_java.write_text(text)
 
 backend_java = vendor/'tunnel/src/main/java/org/amnezia/awg/backend/GoBackend.java'
@@ -59,7 +59,7 @@ method = '''
             if (i + 1 < DNS_RESOLUTION_RETRIES) Thread.sleep(1000);
         }
         if (!resolved)
-            throw new BackendException(Reason.DNS_RESOLUTION_FAILURE);
+            throw new IllegalStateException("Could not resolve all new peer endpoints");
         if (!awgSetConfig(currentTunnelHandle, config.toAwgUserspaceString()))
             throw new IllegalStateException("AmneziaWG rejected the in-place configuration");
         currentConfig = config;
@@ -67,8 +67,8 @@ method = '''
 
 '''
 text = replace_once(backend_java, text,
-    '    /**\\n     * Method to get the names of running tunnels.',
-    method + '    /**\\n     * Method to get the names of running tunnels.')
+    '    /**\n     * Method to get the names of running tunnels.',
+    method + '    /**\n     * Method to get the names of running tunnels.')
 backend_java.write_text(text)
 
 go_api = vendor/'tunnel/tools/libwg-go/api-android.go'
@@ -94,7 +94,7 @@ jni_c = vendor/'tunnel/tools/libwg-go/jni.c'
 text = jni_c.read_text()
 text = replace_once(jni_c, text,
     'extern int awgTurnOn(struct go_string ifname, int tun_fd, struct go_string settings);',
-    'extern int awgTurnOn(struct go_string ifname, int tun_fd, struct go_string settings);\\nextern int awgSetConfig(int handle, struct go_string settings);')
+    'extern int awgTurnOn(struct go_string ifname, int tun_fd, struct go_string settings);\nextern int awgSetConfig(int handle, struct go_string settings);')
 wrapper = '''
 JNIEXPORT jboolean JNICALL Java_org_amnezia_awg_GoBackend_awgSetConfig(JNIEnv *env, jclass c, jint handle, jstring settings)
 {
