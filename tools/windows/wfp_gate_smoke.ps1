@@ -17,6 +17,9 @@ function Test-DirectTcp {
 }
 $baseline=Test-DirectTcp
 if(!$baseline){throw 'Direct TCP baseline is unavailable; WFP gate behavior cannot be verified'}
+$existing=[Net.Sockets.TcpClient]::new()
+$existingConnect=$existing.ConnectAsync('1.1.1.1',443)
+if(!$existingConnect.Wait(5000) -or !$existing.Connected){$existing.Dispose();throw 'Could not establish the pre-gate TCP flow needed to test established-session blocking'}
 $start=[Diagnostics.ProcessStartInfo]::new()
 $start.FileName=$helper
 $start.UseShellExecute=$false
@@ -38,13 +41,19 @@ try {
   $errorText=$p.StandardError.ReadToEnd()
   throw "WFP gate installation failed: $($ready.Result) $errorText"
  }
- if($baseline -and (Test-DirectTcp)){throw 'WFP gate did not block a non-engine process on the physical interface'}
+ if(Test-DirectTcp){throw 'WFP gate did not block a new non-engine connection on the physical interface'}
+ $ssl=[Net.Security.SslStream]::new($existing.GetStream(),$false)
+ $handshake=$ssl.AuthenticateAsClientAsync('cloudflare-dns.com')
+ if($handshake.Wait(3000) -and $handshake.IsCompletedSuccessfully){throw 'WFP packet gate did not block an already-established direct TCP flow'}
+ $ssl.Dispose()
+ $existing.Dispose()
  $p.StandardInput.WriteLine('release')
  $p.StandardInput.Close()
  if(!$p.WaitForExit(10000)){throw 'WFP gate did not release its dynamic filters'}
  if($p.ExitCode -ne 0){throw "WFP gate exited with code $($p.ExitCode)"}
  if($baseline -and !(Test-DirectTcp)){throw 'Physical-interface traffic did not recover after WFP gate release'}
 } finally {
+ $existing.Dispose()
  if(!$p.HasExited){$p.Kill();$p.WaitForExit()}
  $p.Dispose()
 }
