@@ -1067,7 +1067,7 @@ class VpnViewModel extends ChangeNotifier {
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
             fastSeconds:quickFirstWins ? min(7,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds-5))
               : min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
-            deepSeconds:min(_searchRecovery ? 18 : 30,min(_policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)))),
+            deepSeconds:min(_searchRecovery ? 18 : _policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds))),
           onAttempt:attempted, firstWins:quickFirstWins, routeValid:validRoute, status:(value){autoStatus=value;_notify();},
           onResult:(finding){
             searchProgress.completed++;
