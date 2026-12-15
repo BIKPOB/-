@@ -288,7 +288,7 @@ class AdaptiveSelector {
     return .65 * learned + .25 * historyRatio + .1 * latencyTerm;
   }
 
-  /// A confirmed outcome trains the property model with measured quality in [0, 1].
+  /// A server-attributed VPN outcome trains the property model with quality in [0, 1].
   void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
     final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
     model.train(_vector(s, network, latency, context: context), target);
@@ -305,7 +305,7 @@ class AdaptiveSelector {
     'history': history, 'samples': samples, 'proven': proven,
     'sourceReliability': sourceReliability.encode()});
 
-  /// Version 2 files retain their journal and proofs, but the old neural weights
+  /// Version 2 files retain their journal and proofs, but legacy dense weights
   /// cannot be mapped to sparse feature weights, so the new model starts neutral.
   static AdaptiveSelector decode(String? raw) {
     final selector = AdaptiveSelector();
