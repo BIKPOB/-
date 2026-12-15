@@ -79,7 +79,7 @@ class _PublicCatalogPageState extends State<PublicCatalogPage> {
         itemCount: items.length, itemBuilder: (context, index) {
           final server = items[index];
           return ListTile(title: Text(server.name), subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(server.source), LatencyIndicator(widget.vm.serverHealth(server)),
+            Text('${PublicCatalog.sourceGroup(server)} · ${server.source}'), LatencyIndicator(widget.vm.serverHealth(server)),
           ]), trailing: TextButton(onPressed: adding ? null : () => add(server), child: const Text('Добавить')));
         })),
     ]));
