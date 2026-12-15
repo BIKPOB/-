@@ -1219,14 +1219,16 @@ void main() {
         await vm.initialize();await vm.connect(null);await Future<void>.delayed(Duration.zero);
         vm.setReserveEnabled(true);
         if (Platform.isWindows) {
-          for(var i=0;i<500 && !vm.reserveStatus.contains('WFP');i++) {
+          final expectedSwitches = reject ? 3 : 2;
+          for(var i=0;i<500 && engine.chosen.length<expectedSwitches;i++) {
             await Future<void>.delayed(const Duration(milliseconds:10));
           }
-          expect(engine.connects,1,reason:'Windows must not disconnect/reconnect without a packet gate');
-          expect(engine.disconnects,0);
+          expect(engine.connects,expectedSwitches,reason:'Windows handover must run through the WFP-gated native path');
+          expect(engine.disconnects,reject ? 2 : 1);
           expect(vm.state,ConnectionState.connected);
           expect(vm.connectionVerified,true);
-          expect(vm.reserveStatus,contains('WFP'));
+          expect(vm.reserveStatus,contains(reject ? 'восстановлен' : 'переключён'));
+          expect(engine.trafficGateActive,isFalse,reason:'WFP gate must release only after verified candidate or rollback');
         } else {
           final expectedConnects=reject?3:2;
           for(var i=0;i<500 && engine.connects<expectedConnects;i++) {
