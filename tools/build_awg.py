@@ -36,6 +36,24 @@ jni_java.write_text(text)
 backend_java = vendor/'tunnel/src/main/java/org/amnezia/awg/backend/GoBackend.java'
 text = backend_java.read_text()
 method = '''
+    private boolean sameTunBuilderConfig(final Config oldConfig, final Config newConfig) {
+        if (!oldConfig.getInterface().getAddresses().equals(newConfig.getInterface().getAddresses()) ||
+            !oldConfig.getInterface().getDnsServers().equals(newConfig.getInterface().getDnsServers()) ||
+            !oldConfig.getInterface().getDnsSearchDomains().equals(newConfig.getInterface().getDnsSearchDomains()) ||
+            !oldConfig.getInterface().getExcludedApplications().equals(newConfig.getInterface().getExcludedApplications()) ||
+            !oldConfig.getInterface().getIncludedApplications().equals(newConfig.getInterface().getIncludedApplications()) ||
+            oldConfig.getInterface().getMtu().orElse(1280) != newConfig.getInterface().getMtu().orElse(1280) ||
+            oldConfig.getPeers().size() != newConfig.getPeers().size())
+            return false;
+        // Android's VPN.Builder owns interface addresses and routes. Changing
+        // any AllowedIPs would require rebuilding that TUN, so reject it here.
+        for (int i = 0; i < oldConfig.getPeers().size(); ++i) {
+            if (!oldConfig.getPeers().get(i).getAllowedIps().equals(newConfig.getPeers().get(i).getAllowedIps()))
+                return false;
+        }
+        return true;
+    }
+
     /**
      * Apply a new peer/interface configuration to the existing userspace device.
      * Unlike setState(UP), this does not tear down the VPN service or replace its TUN.
@@ -47,6 +65,8 @@ method = '''
             throw new IllegalArgumentException("Missing tunnel configuration");
         if (currentConfig == null)
             throw new IllegalStateException("Current tunnel configuration is unavailable for rollback");
+        if (!sameTunBuilderConfig(currentConfig, config))
+            throw new IllegalArgumentException("New profile changes Android TUN routes or interface settings; in-place update is unsafe");
         boolean resolved = false;
         for (int i = 0; i < DNS_RESOLUTION_RETRIES; ++i) {
             resolved = true;
