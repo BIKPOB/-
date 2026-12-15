@@ -16,7 +16,7 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
     final age = clock.difference(stamp.toUtc());
     if (age.isNegative || age >= const Duration(minutes: 10)) continue;
     if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
-    if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') return false;
+    if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') { return false; }
   }
   for (final row in m.journal.reversed) {
     if (row['profile'] != same && row['profileId'] != id) continue;
@@ -26,14 +26,14 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
     if (age.isNegative || age >= const Duration(days: 7)) continue;
     if (row['profile'] == same &&
         (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
-        age < const Duration(minutes: 10)) return false;
-    if (row['outcome'] == 'verified' || row['outcome'] == 'usable') return true;
+        age < const Duration(minutes: 10)) { return false; }
+    if (row['outcome'] == 'verified' || row['outcome'] == 'usable') { return true; }
   }
   for (final proof in m.proven[id] ?? const <Map<String, dynamic>>[]) {
     final stamp = DateTime.tryParse(proof['time']?.toString() ?? '');
     if (stamp == null) continue;
     final age = clock.difference(stamp.toUtc());
-    if (!age.isNegative && age < const Duration(days: 7)) return true;
+    if (!age.isNegative && age < const Duration(days: 7)) { return true; }
   }
   return false;
 }
@@ -81,20 +81,20 @@ double experienceRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime
 }
 
 int priorityRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) {
-  if (c.ambiguous) return 0;
+  if (c.ambiguous) { return 0; }
   final id = m.key(s, c.environmentKey);
   for (final entry in m.journal.reversed) {
     if (entry['profile'] != id) continue;
     final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
     if (stamp == null) return 0;
     final age = now.toUtc().difference(stamp);
-    if (age.isNegative) return 0;
+    if (age.isNegative) { return 0; }
     final outcome = entry['outcome'];
     if ((outcome == 'verified' || outcome == 'usable' || outcome == 'proxy_verified') &&
-        age < const Duration(hours: 24)) return 1;
+        age < const Duration(hours: 24)) { return 1; }
     if ((outcome == 'proxy_unconfirmed' || outcome == 'unconfirmed' ||
         outcome == 'slow_or_unstable' || outcome == 'preflight_unreachable') &&
-        age < const Duration(minutes: 10)) return -1;
+        age < const Duration(minutes: 10)) { return -1; }
     return 0;
   }
   return 0;
@@ -108,7 +108,7 @@ int speedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) {
     if (entry['profile'] != id) continue;
     final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
     if (stamp == null || clock.isBefore(stamp) ||
-        clock.difference(stamp) >= const Duration(hours: 24)) return 0;
+        clock.difference(stamp) >= const Duration(hours: 24)) { return 0; }
     if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' &&
         entry['outcome'] != 'proxy_verified') return 0;
     return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);
