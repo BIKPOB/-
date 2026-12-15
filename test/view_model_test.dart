@@ -969,7 +969,10 @@ void main() {
       expect(engine.connects, 8);
       expect(vm.state, ConnectionState.error);
       expect(vm.canDisconnect, false);
-      expect(vm.learningSamples, 0);
+      expect(vm.learningSamples, 8,
+        reason: 'Each server-specific failed tunnel attempt is a negative training sample');
+      expect(vm.learningJournal.length, 8);
+      expect(vm.learningJournal.every((row) => row['outcome'] == 'unconfirmed'), isTrue);
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('deep selection expands beyond eight servers without another click', () async {
