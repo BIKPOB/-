@@ -139,10 +139,11 @@ Future<void> rotationIntegration() async {
   await probe.entered.future;
   await lab.cancel();await pending;
   final next=SearchRotation(data).order(candidates,'wifi',(s)=>s.id,now);
-  // The metered quick-search group is sixteen candidates; the callback records
-  // the whole attempted group before the isolated core starts its probes.
-  check(next.first.id=='17','Cancelled search consumed unstarted groups or lost progress');
-  check(next.take(14).last.id=='30','Rotation did not advance beyond the attempted group');
+  // CandidateConfig caps one Xray instance at twelve entries. A sixteen-item
+  // metered batch is split into groups of eight; cancellation during the first
+  // group must not consume the second half.
+  check(next.first.id=='9','Cancelled search consumed unstarted groups or lost progress');
+  check(next.take(22).last.id=='30','Rotation did not advance beyond the attempted group');
   final speedHost=Host(), speedProbe=RecoveringSpeedProbe();
   final results=await CandidateLab(speedHost,probe:speedProbe).run(
     candidates.take(6).toList(),deep:false,metered:true,target:1000000,
