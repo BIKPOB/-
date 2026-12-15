@@ -40,7 +40,7 @@ if 'android' in args.platforms:
     # still build with the generated debug key, but push/release CI injects
     # android/key.properties from protected GitHub Actions secrets.
     if 'import java.util.Properties' not in text:
-        text = 'import java.util.Properties\\n\\n' + text
+        text = 'import java.util.Properties\n\n' + text
     signing_setup = """val quietSigningPropertiesFile = rootProject.file("key.properties")
 val quietSigningProperties = Properties()
 if (quietSigningPropertiesFile.exists()) {
@@ -60,7 +60,7 @@ if (quietSigningPropertiesFile.exists()) {
     }
 """
     if 'create("release")' not in text:
-        text = text.replace('android {', 'android {\\n' + signing_block, 1)
+        text = text.replace('android {', 'android {\n' + signing_block, 1)
     text = text.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
     text = text.replace('ndkVersion = flutter.ndkVersion', 'ndkVersion = "27.0.12077973"')
     text = text.replace('minSdk = flutter.minSdkVersion', 'minSdk = 26')
