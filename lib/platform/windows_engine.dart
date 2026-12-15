@@ -36,6 +36,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   StreamSubscription<String>? _wfpGateOutput;
   bool _wfpGateActive = false, _switching = false;
   VpnServer? _activeServer;
+  Map<String, String> _preResolvedEndpoints = {};
   @override bool get trafficGateActive => _wfpGateActive;
   bool _active = false, _stopping = false;
   int _epoch = 0;
@@ -174,6 +175,22 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       throw StateError('Очистите исключения сайтов перед переключением на WireGuard');
     }
     await _installWfpGate();
+    _preResolvedEndpoints = {};
+    for (final profile in [previous, server]) {
+      final parsed = ProfilePolicy.parse(profile.profile);
+      if (parsed.protocol == 'wireguard') continue;
+      final addresses = await InternetAddress.lookup(parsed.host)
+          .timeout(const Duration(seconds: 8));
+      if (addresses.isEmpty) throw StateError('DNS сервера недоступен до установки WFP gate');
+      _preResolvedEndpoints[profile.profile] =
+          addresses.firstWhere((a) => a.type == InternetAddressType.IPv4, orElse: () => addresses.first).address;
+    }
+    try {
+      await _installWfpGate();
+    } catch (_) {
+      _preResolvedEndpoints = {};
+      rethrow;
+    }
     _switching = true;
     try {
       await disconnect();
@@ -196,6 +213,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       rethrow;
     } finally {
       _switching = false;
+      _preResolvedEndpoints = {};
     }
   }
 
@@ -343,7 +361,10 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
         final demand = await _run('$systemRoot\\System32\\sc.exe', ['config', r'AmneziaWGTunnel$QuietVPN-AWG', 'start=', 'demand']);
         if (demand.exitCode != 0) throw StateError('Не удалось настроить службу WireGuard');
       } else {
-        final addresses = await InternetAddress.lookup(profile.host).timeout(const Duration(seconds: 8));
+        final cachedEndpoint = _preResolvedEndpoints[server.profile];
+        final addresses = cachedEndpoint == null
+            ? await InternetAddress.lookup(profile.host).timeout(const Duration(seconds: 8))
+            : [InternetAddress.tryParse(cachedEndpoint)!];
         if (addresses.isEmpty) throw StateError('DNS сервера недоступен');
         await _system('cleanup');
         if (token != _epoch) return;
