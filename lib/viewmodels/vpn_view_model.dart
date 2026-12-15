@@ -1368,10 +1368,6 @@ class VpnViewModel extends ChangeNotifier {
         _reserveBusy || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
       return;
     }
-    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
-      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
-      return;
-    }
     _reserveTimer ??= Timer(_reserveAttempt == null ? const Duration(seconds: 1) : const Duration(minutes: 2), () {
       _reserveTimer=null; unawaited(_watchReserve());
     });
@@ -1498,11 +1494,6 @@ class VpnViewModel extends ChangeNotifier {
   Future<void> _watchReserve({bool force = false}) async {
     if (_reserveBusy || busy || autoSelecting || _disposed || !reserveEnabled || !_reserveAllowed ||
         (!force && !_idlePolicy.isIdle) || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
-      return;
-    }
-    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
-      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
-      _notify();
       return;
     }
     _reserveBusy=true;
