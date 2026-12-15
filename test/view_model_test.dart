@@ -277,7 +277,7 @@ mixin WindowsReserveHandover on ReserveEngine implements NativeHandoverHost, Tra
     if (disconnects < connects) disconnects++;
     connects++;
     chosen.add(server.host);
-    currentSpeed = rejectReserve && server.host == '9.9.9.9' ? 100000 : 2000000;
+    currentSpeed = rejectReserve && server.host == '9.9.9.9' ? 100000 : server.host == '9.9.9.9' ? 4000000 : 2000000;
     _gateActive = true;
     controller.add(EngineEvent(ConnectionState.connected, 'WFP gate HTTPS verified', true, currentSpeed, 100, true));
   }
@@ -1275,7 +1275,7 @@ void main() {
     });
   }
   test('saved reserve is not activated after physical network changes', () async {
-    final engine = ReserveEngine(); var network = 'wifi';
+    final engine = Platform.isWindows ? WindowsReserveEngine() : ReserveEngine(); var network = 'wifi';
     final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
       'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(), networkReader:() async => network,
