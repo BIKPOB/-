@@ -1,6 +1,6 @@
 """Build the pinned official AmneziaWG Android tunnel from source, including submodules."""
 from pathlib import Path
-import subprocess,shutil,os
+import subprocess,shutil,os,time
 root=Path(__file__).resolve().parents[1]
 sha='ff15093bf3856fea0947923474870b86efb682f0'
 vendor=root/'build/awg-source'
@@ -164,7 +164,25 @@ text = replace_once(jni_c, text,
     wrapper + 'JNIEXPORT jstring JNICALL Java_org_amnezia_awg_GoBackend_awgVersion')
 jni_c.write_text(text)
 # Build the library only, preserving official namespace and pinned submodules.
-run(['bash','gradlew',':tunnel:assembleRelease','--no-daemon'],vendor)
+def build_with_maven_retries():
+    command = ['bash','gradlew',':tunnel:assembleRelease','--no-daemon','--max-workers=2']
+    for attempt in range(4):
+        result = subprocess.run(command, cwd=vendor, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(result.stdout, flush=True)
+        if result.returncode == 0:
+            return
+        # Maven Central occasionally returns HTTP 429 to GitHub-hosted runners.
+        # Retry only this transient response; do not hide compilation failures.
+        if '429' not in result.stdout and 'Too Many Requests' not in result.stdout:
+            raise subprocess.CalledProcessError(result.returncode, command)
+        if attempt == 3:
+            raise subprocess.CalledProcessError(result.returncode, command)
+        delay = 15 * (attempt + 1)
+        print(f'Maven Central rate limit detected; retrying Gradle in {delay}s', flush=True)
+        time.sleep(delay)
+
+build_with_maven_retries()
 out=root/'android/app/libs';out.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(vendor/'tunnel/build/outputs/aar/tunnel-release.aar',out/'amneziawg-tunnel.aar')
 print('Built official AmneziaWG tunnel at',sha)
