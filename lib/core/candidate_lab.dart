@@ -98,7 +98,11 @@ class CandidateLab {
           if (!result.isCompleted) result.complete(latency);
         } catch (e) {
           kinds.add('${e.runtimeType}');
-          if (kinds.length == 2 && !result.isCompleted) result.completeError(_RaceFailure(kinds));
+          // The expanded race has four independent controls. Do not declare
+          // failure after only the first two: later destinations may be reachable.
+          if (kinds.length == addresses.length && !result.isCompleted) {
+            result.completeError(_RaceFailure(kinds));
+          }
         }
       }());
     }
