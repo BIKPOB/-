@@ -1025,7 +1025,7 @@ class VpnViewModel extends ChangeNotifier {
       }
       final recoveryRanked = _searchRecovery
           ? RecoveryPlanner.order(pool,recoveryHistory,context,rankingTime) : mixed;
-      if (_searchRecovery) ordered = recoveryRanked.take(deep ? 8 : 6).toList();
+      if (_searchRecovery) ordered = recoveryRanked.take(deep ? 24 : 12).toList();
       // Quick search without a proven server: screen up to a whole group in parallel through
       // the candidate core and stop at the first that passes, instead of paying up to 5 s
       // per dead server in a sequential tunnel loop. A proven server still goes first, as before.
@@ -1104,7 +1104,7 @@ class VpnViewModel extends ChangeNotifier {
             ...usable.map((f)=>f.server),
             ...recoveryRanked.where((s)=>!confirmed.contains(ConnectionStrategy.profileKey(s)) && !failed.contains(ConnectionStrategy.profileKey(s))),
             ...recoveryRanked.where((s)=>failed.contains(ConnectionStrategy.profileKey(s))),
-          ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 8 : 6).toList();
+          ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 24 : 12).toList();
         }
         autoAttemptReports.add('Прокси: в выборке ${proxyPool.length}, результатов ${findings.length}, '
           'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? 8 : 6}; '
