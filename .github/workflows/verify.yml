@@ -40,7 +40,7 @@ jobs:
       - name: Generate Android runner
         run: python tools/bootstrap.py --platforms android
       - name: Configure persistent Android release signing
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           QUIET_VPN_KEYSTORE_BASE64: ${{ secrets.QUIET_VPN_KEYSTORE_BASE64 }}
           QUIET_VPN_KEYSTORE_PASSWORD: ${{ secrets.QUIET_VPN_KEYSTORE_PASSWORD }}
@@ -89,7 +89,7 @@ jobs:
         run: python tools/test_native.py
       - name: Verify APK and record build metadata
         env:
-          REQUIRE_RELEASE_SIGNING: ${{ github.event_name == 'push' }}
+          REQUIRE_RELEASE_SIGNING: ${{ github.ref == 'refs/heads/main' }}
         run: |
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/quiet-vpn-android.apk
