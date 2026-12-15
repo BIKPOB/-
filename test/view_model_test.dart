@@ -679,7 +679,7 @@ void main() {
       expect(vm.autoStatus,contains('автоматически не сохранён'));
     } finally {vm.dispose();await engine.dispose();}
   });
-  test('one deep invocation reaches a successful fourth round without repeating endpoints', () async {
+  test('one deep invocation reaches tunnel success after staged proxy rounds without repeating endpoints', () async {
     final engine=FourthRoundEngine();
     const channel=MethodChannel('quietvpn/xray-state');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel,
