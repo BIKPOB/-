@@ -7,8 +7,8 @@ import 'package:quiet_vpn/data/public_catalog.dart';
 void main() {
   test('fast and deep candidate caps increase without changing time budgets', () {
     const policy = SelectionPolicy();
-    expect(policy.fastCandidates, 24);
-    expect(policy.deepCandidates, 48);
+    expect(policy.fastCandidates, 48);
+    expect(policy.deepCandidates, 96);
     expect(policy.fastSeconds, 45);
     expect(policy.deepSeconds, 100);
     expect(CandidateLab.meteredHandshakeGroup, 12);
