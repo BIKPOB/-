@@ -16,7 +16,9 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
     final age = clock.difference(stamp.toUtc());
     if (age.isNegative || age >= const Duration(minutes: 10)) continue;
     if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
-    if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') { return false; }
+    if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') {
+        return false;
+      }
   }
   for (final row in m.journal.reversed) {
     if (row['profile'] != same && row['profileId'] != id) continue;
@@ -26,7 +28,9 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
     if (age.isNegative || age >= const Duration(days: 7)) continue;
     if (row['profile'] == same &&
         (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
-        age < const Duration(minutes: 10)) { return false; }
+        age < const Duration(minutes: 10)) {
+      return false;
+    }
     if (row['outcome'] == 'verified' || row['outcome'] == 'usable') { return true; }
   }
   for (final proof in m.proven[id] ?? const <Map<String, dynamic>>[]) {
