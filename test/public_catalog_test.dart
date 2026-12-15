@@ -131,7 +131,6 @@ void main() {
     // ignore: avoid_print
     print('Bundled compatible: VLESS=${result.servers.where((s) => s.protocol == 'vless').length}, SS=${result.servers.where((s) => s.protocol == 'shadowsocks').length}');
   });
-}
 
   test('restored source families remain in the local discovery catalogue', () {
     final names = [
@@ -157,3 +156,5 @@ void main() {
     ]));
     expect(names, contains(PublicCatalog.source));
   });
+
+}
