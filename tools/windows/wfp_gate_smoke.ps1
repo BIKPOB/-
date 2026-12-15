@@ -16,6 +16,7 @@ function Test-DirectTcp {
  } catch { return $false } finally { $client.Dispose() }
 }
 $baseline=Test-DirectTcp
+if(!$baseline){throw 'Direct TCP baseline is unavailable; WFP gate behavior cannot be verified'}
 $start=[Diagnostics.ProcessStartInfo]::new()
 $start.FileName=$helper
 $start.UseShellExecute=$false
