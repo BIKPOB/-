@@ -2,7 +2,6 @@ name: Quiet VPN Actions cleanup
 # Only completed workflow runs are eligible. Keep the newest eight per workflow.
 # Releases, tags, branches, source files, and in-progress runs are never touched.
 on:
-  # Run once when this retention policy is introduced or deliberately changed.
   push:
     paths: ['.github/workflows/cleanup-history.yml']
   workflow_dispatch:
@@ -23,7 +22,7 @@ concurrency:
 jobs:
   cleanup:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 55
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -35,7 +34,7 @@ jobs:
           set -euo pipefail
           mapfile -t rows < <(gh api --paginate "repos/$GH_REPO/actions/runs?per_page=100&status=completed" --jq '.workflow_runs[] | [.workflow_id, .id] | @tsv')
           declare -A kept=()
-          deleted=0
+          delete_ids=()
           preserved=0
           for row in "${rows[@]}"; do
             read -r workflow_id run_id <<< "$row"
@@ -43,14 +42,15 @@ jobs:
             if (( count < 8 )); then
               kept[$workflow_id]=$((count+1))
               ((preserved+=1))
-              continue
-            fi
-            if [[ "$DRY_RUN" == "true" ]]; then
-              echo "DRY RUN: would delete completed run $run_id (workflow $workflow_id)"
             else
-              gh api --method DELETE "repos/$GH_REPO/actions/runs/$run_id"
-              echo "Deleted completed run $run_id (workflow $workflow_id)"
+              delete_ids+=("$run_id")
             fi
-            ((deleted+=1))
           done
-          echo "Kept: $preserved; eligible for deletion: $deleted; dry_run=$DRY_RUN"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            printf 'DRY RUN: would delete %s completed runs.\n' "${#delete_ids[@]}"
+            printf 'Kept: %s; dry_run=true\n' "$preserved"
+            exit 0
+          fi
+          # Parallel deletion avoids timing out on repositories with long histories.
+          printf '%s\n' "${delete_ids[@]}" | xargs -r -P 8 -I '{}' gh api --method DELETE "repos/$GH_REPO/actions/runs/{}"
+          echo "Kept: $preserved; deleted: ${#delete_ids[@]}; dry_run=false"
