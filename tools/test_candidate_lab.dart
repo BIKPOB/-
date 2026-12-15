@@ -238,7 +238,7 @@ Future<void> firstWinsLab() async {
   final later=LaterControlPassProbe();
   results=await firstWinsRun(host,later);
   check(later.hosts.length==4 && results.length==1 && results.single.latencyMs==18,
-    'Expanded HTTPS race rejected a candidate before later controls answered');
+    'Expanded HTTPS race rejected a candidate before later controls answered: hosts=${later.hosts.join(',')}; results=${results.map((r)=>'${r.server.id}:${r.latencyMs}:${r.error}').join('|')}');
 }
 class CountingHost extends Host {
   int lookups=0;
