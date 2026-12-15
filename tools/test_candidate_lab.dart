@@ -207,6 +207,7 @@ class LaterControlPassProbe extends NetworkAnalyzer {
     if(uri.host=='www.gstatic.com' || uri.host=='cp.cloudflare.com') {
       throw const SocketException('first controls blocked');
     }
+    await Future<void>.delayed(const Duration(milliseconds:1));
     return 18;
   }
 }
