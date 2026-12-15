@@ -1277,12 +1277,12 @@ void main() {
   test('saved reserve is not activated after physical network changes', () async {
     final engine = Platform.isWindows ? WindowsReserveEngine() : ReserveEngine(); var network = 'wifi';
     final gate = Completer<void>();
-    late ReserveLabFixture lab;
+    final lab = ReserveLabFixture(engine, gate:gate);
     final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
       'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(), networkReader:() async => network,
       baselineMonitor: IdleBaselineMonitor(), catalogLoader:() async => PublicCatalogResult([other], false, 0),
-      reserveLabFactory:(_) => lab = ReserveLabFixture(engine, gate:gate));
+      reserveLabFactory:(_) => lab);
     try {
       await vm.initialize(); await vm.connect(null); await Future<void>.delayed(Duration.zero);
       vm.setReserveEnabled(true);
@@ -1298,7 +1298,7 @@ void main() {
     } finally { if (!gate.isCompleted) gate.complete(); vm.dispose(); await engine.dispose(); }
   });
   test('manual disconnect during reserve activation stops the late connection', () async {
-    final engine = DelayedRecoveryEngine();
+    final engine = Platform.isWindows ? WindowsDelayedRecoveryEngine() : DelayedRecoveryEngine();
     final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
       'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(), baselineMonitor: IdleBaselineMonitor(),
