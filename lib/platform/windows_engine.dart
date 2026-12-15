@@ -199,8 +199,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       await disconnect();
       if (_active || _stopping) throw StateError('Отключение прежнего туннеля не подтверждено');
       if (!await _connectAndVerify(server)) throw StateError('Новый сервер не прошёл проверку HTTPS через VPN');
-      await _removeWfpGate();
-      _emit(ConnectionState.connected, 'Автопереключение подтверждено · WFP gate снят', httpsVerified: true);
+      _emit(ConnectionState.connected, 'Автопереключение подтверждено · WFP gate удерживается до финального допуска', httpsVerified: true);
     } catch (error) {
       var restored = false;
       try {
@@ -208,8 +207,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
         if (!_active && !_stopping) restored = await _connectAndVerify(previous);
       } catch (_) { restored = false; }
       if (restored) {
-        await _removeWfpGate();
-        _emit(ConnectionState.connected, 'Новый сервер не прошёл проверку · прежний профиль восстановлен', httpsVerified: true);
+        _emit(ConnectionState.connected, 'Новый сервер не прошёл проверку · прежний профиль восстановлен · WFP gate удерживается', httpsVerified: true);
       } else {
         _emit(ConnectionState.error, 'Переключение и откат не подтверждены. WFP продолжает блокировать прямой выход в интернет. ${error.runtimeType}');
       }
@@ -223,7 +221,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   @override Future<void> releaseTrafficGate() async {
     if (!_wfpGateActive) return;
     if (!_active || _stopping) throw StateError('WFP gate останется включённым до подтверждения VPN или отключения');
-    final result = await probeTunnel();
+    final result = await probeHandoverTunnel(quick: true);
     if ((result['delay'] as num? ?? -1) < 0 || result['httpsVerified'] != true) {
       throw StateError('Нельзя снять WFP gate: HTTPS через VPN не подтверждён');
     }
