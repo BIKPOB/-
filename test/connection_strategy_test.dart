@@ -50,7 +50,7 @@ void main() {
       profile: '# public config\n[Interface]\nPrivateKey = fixture-$i', source: 'same-source')];
     final queue = ConnectionStrategy.tunnelQueue([], [...pool, ...pool],
       deep: true, priority: (_) => 0);
-    expect(queue.length, 12);
+    expect(queue.length, 10);
     expect(queue.map((s) => s.profile).toSet().length, 10);
     expect(ConnectionStrategy.tunnelQueue([], pool,
       deep: false, priority: (_) => 0).length, 10);
