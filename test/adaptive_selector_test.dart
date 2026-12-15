@@ -224,12 +224,14 @@ void main() {
     expect(AdaptiveSelector.decode('broken').samples, 0);
   });
   test('version-3 learning state migrates history but resets incompatible linear weights', () {
+    final base = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi');
     final legacy = {
       'version': 3,
       'journal': [{
         'time': DateTime.utc(2026, 12, 15).toIso8601String(),
-        'profile': 'network-profile-key',
-        'profileId': 'profile-id',
+        'profile': base.key(server, wifi.environmentKey),
+        'profileId': base.profileId(server),
         'network': 'wifi',
         'protocol': 'vless',
         'outcome': 'verified',
@@ -244,7 +246,7 @@ void main() {
     final restored = AdaptiveSelector.decode(jsonEncode(legacy));
     expect(restored.journal.length, 1);
     expect(restored.samples, 0);
-    expect(restored.recentSpeed(server, const NetworkContext(type: 'wifi')), 120000);
+    expect(restored.recentSpeed(server, wifi), 120000);
   });
 
 }
