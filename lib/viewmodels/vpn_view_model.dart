@@ -1735,10 +1735,11 @@ class VpnViewModel extends ChangeNotifier {
       await engine.initialize();
       try { networkContext = await _network(); } catch (_) { /* Metadata is optional. */ }
       ready = true;
-      // Warm every restored source group in the background. The first quick
+      // Warm every restored source group on Windows, where there is no Android JobScheduler.
+      // The first quick
       // search still uses local snapshots immediately; completed refreshes are
       // then reused by subsequent searches without waiting on subscription hosts.
-      if (_autoRefreshCatalog && engine is CandidateHost) {
+      if (_autoRefreshCatalog && Platform.isWindows && engine is CandidateHost) {
         unawaited(() async {
           try {
             final refreshed = await PublicCatalog.shared.load();
