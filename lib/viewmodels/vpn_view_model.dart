@@ -1653,7 +1653,23 @@ class VpnViewModel extends ChangeNotifier {
           if (ok) {
             if (Platform.isWindows && engine is TrafficGateHost &&
                 (engine as TrafficGateHost).trafficGateActive) {
-              await (engine as TrafficGateHost).releaseTrafficGate();
+              try {
+                await (engine as TrafficGateHost).releaseTrafficGate();
+              } catch (_) {
+                reserveStatus='Финальная проверка WFP не пройдена; возвращаем прежний сервер';
+                _notify();
+                var restored=await activate(previous);
+                if (restored && engine is TrafficGateHost &&
+                    (engine as TrafficGateHost).trafficGateActive) {
+                  try { await (engine as TrafficGateHost).releaseTrafficGate(); }
+                  catch (_) { restored=false; }
+                }
+                if (!restored) reserveEnabled=false;
+                reserveStatus=restored
+                    ? 'Прежний сервер восстановлен после ошибки WFP'
+                    : 'Откат не подтверждён; WFP продолжает блокировать прямой выход';
+                return;
+              }
             }
             reserveStatus = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive
                 ? 'Резерв проверен; трафик будет выпущен после быстрой проверки при первом обращении'
