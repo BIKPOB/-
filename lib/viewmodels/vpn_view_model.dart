@@ -857,8 +857,14 @@ class VpnViewModel extends ChangeNotifier {
             ? rightHealth.milliseconds : null;
         final leftRtt = leftHealth != null && leftHealth.protocolVerified
             ? leftHealth.milliseconds : null;
-        final score = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
-        if (score != 0) return score;
+        // A cold model is deliberately excluded from every ranking tier.
+        // Its initial weights are only an initialization prior, not evidence;
+        // allowing them into this final tie-breaker made first-run ordering
+        // depend on arbitrary feature hashes before any confirmed VPN sample.
+        if (_selector.samples >= 3) {
+          final score = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
+          if (score != 0) return score;
+        }
         // Untested UDP is not known-bad, but avoid spending the first 20s on it.
         return (a.protocol == 'wireguard' ? 1 : 0).compareTo(b.protocol == 'wireguard' ? 1 : 0);
       }
