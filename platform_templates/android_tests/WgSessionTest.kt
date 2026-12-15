@@ -47,6 +47,7 @@ PersistentKeepalive = 25
         var config: Config? = null
         override fun start(config: Config, handshake: () -> Unit) {
             if (failStart) throw UnsatisfiedLinkError("test-only")
+            startCount++
             this.config = config; this.handshake = handshake
         }
         override fun stop() { if (failStop) throw IllegalStateException("test-only"); stopCount++ }
@@ -123,6 +124,7 @@ PersistentKeepalive = 25
             assertEquals("connected", controller.state)
             val stop = Reply(); controller.stop(stop); waitFor(stop)
             assertEquals("disconnected", controller.state)
+            assertEquals(1, fake.stopCount)
         } finally { controller.closeForTest() }
     }
     @Test fun wireGuardServiceStartsForegroundNotification() {
