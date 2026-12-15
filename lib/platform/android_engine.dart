@@ -217,6 +217,9 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
 
   /// Prepare a verified candidate behind a fail-closed TUN gate. The normal
   /// config is held until the first user packet arrives and passes a fresh probe.
+  @override Future<Map<String, dynamic>> probeHandoverTunnel({required bool quick}) async =>
+      await _stage.invokeMapMethod<String, dynamic>('tunnelProbe', {'quick': quick}) ?? <String, dynamic>{};
+
   @override Future<void> switchTunnel(VpnServer server) async {
     if (_stopping || _disposed) throw StateError('VPN останавливается');
     if (_active == 'wireguard') {
@@ -244,7 +247,6 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
         _emit(ConnectionState.connected,
             'WireGuard/AmneziaWG обновлён · HTTPS подтверждён · $delay мс',
             probe?['quality'] == true, null, true, delay);
-        unawaited(_measureSpeedAfterQuick(token));
         return;
       } catch (_) {
         if (token == _epoch) {
