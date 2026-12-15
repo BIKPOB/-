@@ -245,6 +245,11 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       _preResolvedEndpoints = {};
       rethrow;
     }
+    if (manualEpoch != _manualDisconnectEpoch) {
+      await _removeWfpGate();
+      _preResolvedEndpoints = {};
+      throw StateError('Переключение отменено пользователем');
+    }
     _switching = true;
     try {
       if (manualEpoch != _manualDisconnectEpoch) throw StateError('Переключение отменено пользователем');
