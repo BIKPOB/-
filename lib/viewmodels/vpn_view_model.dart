@@ -1735,6 +1735,17 @@ class VpnViewModel extends ChangeNotifier {
       await engine.initialize();
       try { networkContext = await _network(); } catch (_) { /* Metadata is optional. */ }
       ready = true;
+      // Warm every restored source group in the background. The first quick
+      // search still uses local snapshots immediately; completed refreshes are
+      // then reused by subsequent searches without waiting on subscription hosts.
+      if (_autoRefreshCatalog && engine is CandidateHost) {
+        unawaited(() async {
+          try {
+            final refreshed = await PublicCatalog.shared.load();
+            if (!_disposed) _healthCatalog = refreshed.servers;
+          } catch (_) { /* Local validated snapshots remain the quick-search fallback. */ }
+        }());
+      }
     } catch (_) { message = 'Не удалось инициализировать VPN или защищённое хранилище. На Windows проверьте установку и запуск от администратора.'; state = ConnectionState.error; }
     if (servers.isNotEmpty) selectedId = servers.first.id;
     _scheduleProbe(immediate: true); _scheduleBackgroundPreflight(immediate: true); _scheduleBaseline(immediate: true); _scheduleHealthStatus(); _notify();
