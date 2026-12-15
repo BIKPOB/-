@@ -16,6 +16,8 @@
 #pragma comment(lib, "Iphlpapi.lib")
 #pragma comment(lib, "Ws2_32.lib")
 
+static const GUID kGateProvider =
+{ 0x79d2a9c0, 0x6c13, 0x4d90, {0x9c,0x1b,0x45,0x8a,0x11,0x27,0x51,0x00} };
 static const GUID kGateSublayer =
 { 0x79d2a9c1, 0x6c13, 0x4d90, {0x9c,0x1b,0x45,0x8a,0x11,0x27,0x51,0x01} };
 static const GUID kGateV4 =
@@ -53,7 +55,8 @@ static DWORD AddBlockFilter(HANDLE engine, const GUID& layer, const GUID& key,
     filter.displayData.name = const_cast<wchar_t*>(L"Quiet VPN temporary physical-interface traffic gate");
     filter.layerKey = layer;
     filter.subLayerKey = kGateSublayer;
-    filter.flags = FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT;
+    filter.providerKey = const_cast<GUID*>(&kGateProvider);
+    filter.flags = FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT | FWPM_FILTER_FLAG_PERSISTENT;
     filter.action.type = FWP_ACTION_BLOCK;
     filter.weight.type = FWP_UINT8;
     filter.weight.uint8 = 15;
@@ -109,9 +112,98 @@ static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& 
     return FwpmFilterAdd0(engine, &filter, nullptr, nullptr);
 }
 
+
+static DWORD DeleteProviderFilters(HANDLE engine) {
+    FWPM_FILTER_ENUM_TEMPLATE0 filterTemplate{};
+    filterTemplate.providerKey = const_cast<GUID*>(&kGateProvider);
+    HANDLE enumHandle = nullptr;
+    DWORD status = FwpmFilterCreateEnumHandle0(engine, &filterTemplate, &enumHandle);
+    if (status != ERROR_SUCCESS) return status;
+    FWPM_FILTER0** filters = nullptr;
+    UINT32 count = 0;
+    status = FwpmFilterEnum0(engine, enumHandle, 0xFFFFFFFF, &filters, &count);
+    if (status == ERROR_SUCCESS) {
+        for (UINT32 i = 0; i < count; ++i) {
+            status = FwpmFilterDeleteByKey0(engine, &filters[i]->filterKey);
+            if (status != ERROR_SUCCESS) break;
+        }
+    }
+    if (filters) FwpmFreeMemory0(reinterpret_cast<void**>(&filters));
+    FwpmFilterDestroyEnumHandle0(engine, enumHandle);
+    return status;
+}
+
+static DWORD EnsureProviderAndSublayer(HANDLE engine) {
+    FWPM_PROVIDER0* existingProvider = nullptr;
+    DWORD status = FwpmProviderGetByKey0(engine, &kGateProvider, &existingProvider);
+    if (status == FWP_E_PROVIDER_NOT_FOUND) {
+        FWPM_PROVIDER0 provider{};
+        provider.providerKey = kGateProvider;
+        provider.displayData.name = const_cast<wchar_t*>(L"Quiet VPN persistent handover gate");
+        provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
+        status = FwpmProviderAdd0(engine, &provider, nullptr);
+    } else if (status == ERROR_SUCCESS) {
+        FwpmFreeMemory0(reinterpret_cast<void**>(&existingProvider));
+    }
+    if (status != ERROR_SUCCESS) return status;
+
+    FWPM_SUBLAYER0* existingSublayer = nullptr;
+    status = FwpmSubLayerGetByKey0(engine, &kGateSublayer, &existingSublayer);
+    if (status == FWP_E_SUBLAYER_NOT_FOUND) {
+        FWPM_SUBLAYER0 sublayer{};
+        sublayer.subLayerKey = kGateSublayer;
+        sublayer.providerKey = const_cast<GUID*>(&kGateProvider);
+        sublayer.displayData.name = const_cast<wchar_t*>(L"Quiet VPN handover gate");
+        sublayer.flags = FWPM_SUBLAYER_FLAG_PERSISTENT;
+        sublayer.weight = 0xF000;
+        status = FwpmSubLayerAdd0(engine, &sublayer, nullptr);
+    } else if (status == ERROR_SUCCESS) {
+        FwpmFreeMemory0(reinterpret_cast<void**>(&existingSublayer));
+    }
+    return status;
+}
+
+static DWORD RemovePersistentGate(HANDLE engine) {
+    DWORD status = DeleteProviderFilters(engine);
+    if (status != ERROR_SUCCESS) return status;
+    FWPM_SUBLAYER0* sublayer = nullptr;
+    status = FwpmSubLayerGetByKey0(engine, &kGateSublayer, &sublayer);
+    if (status == ERROR_SUCCESS) {
+        FwpmFreeMemory0(reinterpret_cast<void**>(&sublayer));
+        status = FwpmSubLayerDeleteByKey0(engine, &kGateSublayer);
+    } else if (status == FWP_E_SUBLAYER_NOT_FOUND) {
+        status = ERROR_SUCCESS;
+    }
+    if (status != ERROR_SUCCESS) return status;
+    FWPM_PROVIDER0* provider = nullptr;
+    status = FwpmProviderGetByKey0(engine, &kGateProvider, &provider);
+    if (status == ERROR_SUCCESS) {
+        FwpmFreeMemory0(reinterpret_cast<void**>(&provider));
+        status = FwpmProviderDeleteByKey0(engine, &kGateProvider);
+    } else if (status == FWP_E_PROVIDER_NOT_FOUND) {
+        status = ERROR_SUCCESS;
+    }
+    return status;
+}
+
+static DWORD OpenEngine(HANDLE* engine) {
+    FWPM_SESSION0 session{};
+    session.displayData.name = const_cast<wchar_t*>(L"Quiet VPN persistent handover session");
+    return FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &session, engine);
+}
+
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && std::wstring(argv[1]) == L"cleanup") {
+        HANDLE cleanupEngine = nullptr;
+        DWORD cleanupStatus = OpenEngine(&cleanupEngine);
+        if (cleanupStatus == ERROR_SUCCESS) {
+            cleanupStatus = RemovePersistentGate(cleanupEngine);
+            FwpmEngineClose0(cleanupEngine);
+        }
+        return cleanupStatus == ERROR_SUCCESS ? 0 : Fail(L"cleanup persistent WFP gate", cleanupStatus);
+    }
     if (argc < 8 || std::wstring(argv[1]) != L"install")
-        return Fail(L"usage: quietvpn-wfp-gate.exe install --interface-index N --allow EXE --allow-ip ADDRESS", ERROR_INVALID_PARAMETER);
+        return Fail(L"usage: quietvpn-wfp-gate.exe install --interface-index N --allow EXE --allow-ip ADDRESS | cleanup", ERROR_INVALID_PARAMETER);
 
     std::vector<DWORD> interfaceIndices;
     std::vector<std::wstring> allowedPaths;
@@ -173,11 +265,8 @@ int wmain(int argc, wchar_t** argv) {
         appIds.push_back(appId);
     }
 
-    FWPM_SESSION0 session{};
-    session.displayData.name = const_cast<wchar_t*>(L"Quiet VPN temporary fail-closed handover");
-    session.flags = FWPM_SESSION_FLAG_DYNAMIC;
     HANDLE engine = nullptr;
-    status = FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &session, &engine);
+    status = OpenEngine(&engine);
     if (status != ERROR_SUCCESS) {
         for (auto* item : appIds) FwpmFreeMemory0(reinterpret_cast<void**>(&item));
         return Fail(L"FwpmEngineOpen0 (run Quiet VPN as administrator)", status);
@@ -187,11 +276,8 @@ int wmain(int argc, wchar_t** argv) {
     status = FwpmTransactionBegin0(engine, 0);
     if (status == ERROR_SUCCESS) transaction = true;
 
-    FWPM_SUBLAYER0 sublayer{};
-    sublayer.subLayerKey = kGateSublayer;
-    sublayer.displayData.name = const_cast<wchar_t*>(L"Quiet VPN handover gate");
-    sublayer.weight = 0xF000;
-    if (status == ERROR_SUCCESS) status = FwpmSubLayerAdd0(engine, &sublayer, nullptr);
+    if (status == ERROR_SUCCESS) status = EnsureProviderAndSublayer(engine);
+    if (status == ERROR_SUCCESS) status = DeleteProviderFilters(engine);
     for (size_t i = 0; status == ERROR_SUCCESS && i < interfaceLuids.size(); ++i) {
         GUID v4Key = kGateV4;
         GUID v6Key = kGateV6;
@@ -218,13 +304,19 @@ int wmain(int argc, wchar_t** argv) {
         return Fail(L"install WFP filters", status);
     }
 
-    // Dynamic-session filters are removed by the BFE when this process exits.
-    // The parent releases the gate by closing this process's stdin.
+    // Persistent filters survive helper/UI crashes. Normal release explicitly deletes
+    // them; startup cleanup removes any stale gate left by an interrupted session.
     std::wcout << L"READY" << std::endl;
     std::wstring command;
     while (std::getline(std::wcin, command)) {
         if (command == L"release") break;
     }
+    status = FwpmTransactionBegin0(engine, 0);
+    if (status == ERROR_SUCCESS) {
+        status = RemovePersistentGate(engine);
+        if (status == ERROR_SUCCESS) status = FwpmTransactionCommit0(engine);
+        else FwpmTransactionAbort0(engine);
+    }
     FwpmEngineClose0(engine);
-    return 0;
+    return status == ERROR_SUCCESS ? 0 : Fail(L"release persistent WFP gate", status);
 }
