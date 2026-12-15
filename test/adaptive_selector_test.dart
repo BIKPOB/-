@@ -223,5 +223,29 @@ void main() {
     expect(copy.score(server, 'wifi', 50), model.score(server, 'wifi', 50));
     expect(AdaptiveSelector.decode('broken').samples, 0);
   });
+  test('version-3 learning state migrates history but resets incompatible linear weights', () {
+    final legacy = {
+      'version': 3,
+      'journal': [{
+        'time': DateTime.utc(2026, 12, 15).toIso8601String(),
+        'profile': 'network-profile-key',
+        'profileId': 'profile-id',
+        'network': 'wifi',
+        'protocol': 'vless',
+        'outcome': 'verified',
+        'bytesPerSecond': 120000,
+        'verifiedLatencyMs': 40,
+      }],
+      'model': {'w': {'2': [.7, .2]}},
+      'history': <String, dynamic>{},
+      'samples': 12,
+      'proven': <String, dynamic>{},
+    };
+    final restored = AdaptiveSelector.decode(jsonEncode(legacy));
+    expect(restored.journal.length, 1);
+    expect(restored.samples, 0);
+    expect(restored.recentSpeed(server, const NetworkContext(type: 'wifi')), 120000);
+  });
+
 }
 
