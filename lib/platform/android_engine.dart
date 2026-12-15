@@ -217,6 +217,9 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
 
   /// Prepare a verified candidate behind a fail-closed TUN gate. The normal
   /// config is held until the first user packet arrives and passes a fresh probe.
+  @override Future<Map<String, dynamic>> probeHandoverTunnel({required bool quick}) async =>
+      await _stage.invokeMapMethod<String, dynamic>('tunnelProbe', {'quick': quick}) ?? <String, dynamic>{};
+
   @override Future<void> switchTunnel(VpnServer server) async {
     if (_stopping || _disposed || _active == 'wireguard' ||
         !{'vless', 'shadowsocks'}.contains(server.protocol) ||
