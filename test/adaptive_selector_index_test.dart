@@ -114,7 +114,9 @@ int speedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) {
     if (stamp == null || clock.isBefore(stamp) ||
         clock.difference(stamp) >= const Duration(hours: 24)) { return 0; }
     if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' &&
-        entry['outcome'] != 'proxy_verified') return 0;
+        entry['outcome'] != 'proxy_verified') {
+      return 0;
+    }
     return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);
   }
   return 0;
@@ -154,7 +156,9 @@ void main() {
         row['time'] = roll < .03 ? 'broken' : roll < .05 ? '' :
           base.subtract(Duration(minutes: ages[random.nextInt(ages.length)],
             seconds: random.nextInt(60) - 30)).toIso8601String();
-        if (random.nextDouble() < .1) row.remove('profileId');
+        if (random.nextDouble() < .1) {
+          row.remove('profileId');
+        }
         if (random.nextDouble() < .1) row['bytesPerSecond'] =
           [0, 5000, 90000][random.nextInt(3)];
       }
