@@ -3,6 +3,8 @@ $ErrorActionPreference='Stop'
 $engines=Join-Path (Resolve-Path $Bundle) 'engines'
 $helper=Join-Path $engines 'quietvpn-wfp-gate.exe'
 if(!(Test-Path $helper)){throw 'WFP gate helper missing from Windows bundle'}
+& $helper cleanup
+if($LASTEXITCODE -ne 0){throw "Initial idempotent WFP cleanup failed: $LASTEXITCODE"}
 $network=& (Join-Path $engines 'network.ps1') -Operation network | ConvertFrom-Json
 if($network.ambiguous -or $network.foreignVpn -or !$network.physicalInterfaceIndex){throw 'A unique physical route is required for WFP gate test'}
 $indices=@($network.physicalInterfaceIndices | Where-Object {$_ -gt 0})
