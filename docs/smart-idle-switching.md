@@ -154,15 +154,13 @@ server reachable. The normal/deep screening path retains the smaller two-host
 race to limit extra requests. A proxy-only result remains provisional until the
 actual system VPN route is verified.
 
-## Quick-search fallback after a native connect timeout
+## VLESS startup failure propagation
 
-The quick selector previously gave the outer candidate attempt only five seconds,
-while the native connect call itself was allowed ten seconds. The outer timeout
-could therefore stop a VLESS candidate before the engine had returned its own
-timeout, and a still-draining platform call could invalidate the whole search
-round. The per-candidate window is now 12 seconds (longer than the native
-10-second quick-connect ceiling), and the overall quick-search budget is 45
-seconds. A fast successful candidate still ends the search immediately; on
-failure, the engine has time to report and cleanly stop before the selector
-advances to the next profile and protocol. The longer budget is a failure-path
-ceiling, not a mandatory wait.
+The Android Xray status handler previously ignored a transition to
+`DISCONNECTED` while the local startup flag was still set. If the native core
+entered `CONNECTING` and then failed, the view model could remain in its
+connecting state until its timeout instead of receiving a failure and moving
+to the next candidate. The engine now distinguishes a cached pre-start
+`DISCONNECTED` status from a real `CONNECTING → DISCONNECTED` failure and
+reports the latter immediately. Quick search remains bounded to 15 seconds;
+its time budget was not extended to hide engine failures.
