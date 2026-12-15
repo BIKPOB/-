@@ -80,13 +80,19 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     if (_wfpGateActive) return;
     final network = await _system('network');
     final index = network['physicalInterfaceIndex'];
-    if (network['ambiguous'] != false || network['foreignVpn'] != false || index is! num || index.toInt() <= 0) {
-      throw StateError('WFP gate: физический интерфейс не определён однозначно');
+    final rawIndices = network['physicalInterfaceIndices'];
+    final indices = rawIndices is List
+        ? rawIndices.whereType<num>().map((value) => value.toInt()).where((value) => value > 0).toList()
+        : (index is num && index.toInt() > 0 ? [index.toInt()] : <int>[]);
+    if (network['ambiguous'] != false || network['foreignVpn'] != false || indices.isEmpty) {
+      throw StateError('WFP gate: физические интерфейсы не определены однозначно');
     }
-    final process = await Process.start(_file('quietvpn-wfp-gate.exe'), [
-      'install', '--interface-index', '${index.toInt()}',
-      '--allow', _file('xray.exe'), '--allow', _file('amneziawg.exe'),
-    ], runInShell: false);
+    final arguments = <String>['install'];
+    for (final interfaceIndex in indices) {
+      arguments.addAll(['--interface-index', '$interfaceIndex']);
+    }
+    arguments.addAll(['--allow', _file('xray.exe'), '--allow', _file('amneziawg.exe')]);
+    final process = await Process.start(_file('quietvpn-wfp-gate.exe'), arguments, runInShell: false);
     _wfpGateProcess = process;
     final ready = Completer<void>();
     final error = StringBuffer();
