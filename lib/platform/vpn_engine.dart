@@ -9,6 +9,7 @@ abstract interface class QuickProbeSupport {
 /// Replaces an Xray outbound without closing the platform VPN/TUN interface.
 abstract interface class NativeHandoverHost {
   Future<void> switchTunnel(VpnServer server);
+  Future<Map<String, dynamic>> probeHandoverTunnel({required bool quick});
 }
 
 /// Keeps the Android Flutter process alive while Smart Idle is enabled.
