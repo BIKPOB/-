@@ -92,6 +92,8 @@ method = '''
         }
         if (!resolved)
             throw new IllegalStateException("Could not resolve all new peer endpoints");
+        // Protect the current sockets before IpcSet can rebind the peer endpoint.
+        protectCurrentSockets();
         final String previousSettings = currentConfig.toAwgUserspaceString();
         if (!awgSetConfig(currentTunnelHandle, config.toAwgUserspaceString())) {
             // IpcSet may have applied earlier lines before rejecting a later one.
