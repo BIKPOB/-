@@ -1341,7 +1341,7 @@ class VpnViewModel extends ChangeNotifier {
     reserveStatus = value ? 'Ожидание 20 секунд без пользовательского трафика' : 'Автоматический поиск резерва выключен';
     final gateActive = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
     if (value) {
-      _syncSmartIdleKeepAlive(state == ConnectionState.connected && activeServer?.protocol != 'wireguard');
+      _syncSmartIdleKeepAlive(state == ConnectionState.connected);
     } else if (gateActive) {
       unawaited(_releaseTrafficGate());
     } else {
@@ -1361,8 +1361,8 @@ class VpnViewModel extends ChangeNotifier {
         _reserveBusy || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
       return;
     }
-    if (activeServer?.protocol == 'wireguard') {
-      reserveStatus = 'Простой отслеживается; резервная подготовка WireGuard пока не поддерживается';
+    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
+      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
       return;
     }
     _reserveTimer ??= Timer(_reserveAttempt == null ? const Duration(seconds: 1) : const Duration(minutes: 2), () {
@@ -1374,8 +1374,8 @@ class VpnViewModel extends ChangeNotifier {
         (!force && !_idlePolicy.isIdle) || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
       return;
     }
-    if (activeServer?.protocol == 'wireguard') {
-      reserveStatus = 'Простой отслеживается; резервная подготовка WireGuard пока не поддерживается';
+    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
+      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
       _notify();
       return;
     }
