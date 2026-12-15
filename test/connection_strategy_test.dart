@@ -20,7 +20,7 @@ void main() {
       'vless://12345678-1234-1234-1234-123456789abc@c.example:443?security=tls\n'
       'ss://aes-128-gcm:secret@d.example:443').servers;
     final selected = ConnectionStrategy.select(servers, limit: 3, priority: (_) => 0);
-    expect(selected.map((s) => s.host), ['b.example', 'c.example', 'a.example']);
+    expect(selected.map((s) => s.host), ['a.example', 'd.example', 'b.example']);
     final proven = ConnectionStrategy.select(servers, limit: 1,
       priority: (s) => s.host == 'd.example' ? 1 : 0);
     expect(proven.single.host, 'd.example');
@@ -55,16 +55,16 @@ void main() {
     expect(ConnectionStrategy.tunnelQueue([], pool,
       deep: false, priority: (_) => 0).length, 10);
   });
-  test('quick queue caps at 12 and deep queue caps at 24', () {
-    final pool = PublicCatalog.parse([for (var i = 0; i < 30; i++)
+  test('quick queue caps at 16 and deep queue caps at 32', () {
+    final pool = PublicCatalog.parse([for (var i = 0; i < 40; i++)
       'vless://12345678-1234-1234-1234-123456789abc@wide$i.example:443?security=tls'].join('\n')).servers;
     final quick = ConnectionStrategy.tunnelQueue([], pool,
       deep: false, priority: (_) => 0);
     final deep = ConnectionStrategy.tunnelQueue([], pool,
       deep: true, priority: (_) => 0);
-    expect(quick.length, 12);
-    expect(deep.length, 24);
-    expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 24);
+    expect(quick.length, 16);
+    expect(deep.length, 32);
+    expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 32);
   });
   test('Xray reason does not expose log credentials or addresses', () {
     const raw = 'failed to build > invalid "password": SECRET at private.example';
@@ -72,3 +72,4 @@ void main() {
     expect(XrayFailure.explain('unrecognized SECRET'), isNull);
   });
 }
+
