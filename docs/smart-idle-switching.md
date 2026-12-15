@@ -36,11 +36,11 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
   ports 53/853 and the two HTTPS 204 probe hosts are allowed; every other TUN
   packet is sent to the blackhole outbound tagged `block`.
 - An initial quick HTTPS probe verifies the candidate, but the gate stays
-  active while the user is idle. the existing VPN engine exposes cumulative TUN traffic counters. Any new TUN
-  byte after the gate baseline is treated as demand (including small background
-  packets, so this is a conservative activity signal rather than foreground-app
-  detection). Quiet VPN then runs a second quick HTTPS probe through the actual
-  VPN Network. Only after that
+  active while the user is idle. The existing VPN engine exposes cumulative TUN
+  traffic counters. Any new TUN byte after the gate baseline is treated as
+  demand (including small background packets, so this is a conservative
+  activity signal rather than foreground-app detection). Quiet VPN then runs
+  a second quick HTTPS probe through the actual VPN Network. Only after that
   succeeds is the normal candidate config installed on the same TUN descriptor
   and application traffic released. The first application packet may be
   dropped and retried.
@@ -54,20 +54,21 @@ through the existing reserve toggle; it is not silently enabled on upgrade.
 - If activation fails, the previous profile is attempted once. A failed
   rollback disables further automatic handovers.
 
-## Neural server selection (parallel track)
+## Local adaptive server selection (parallel track)
 
-The existing lightweight on-device neural selector remains separate from the
-Smart Idle handover state machine. It learns only from VPN-confirmed outcomes;
-proxy-only and TCP preflight observations do not become training labels.
-After at least three confirmed samples, its context/protocol/latency prediction
-is promoted into candidate ordering, after live reachability and source
-reliability but before generic property priors. A cold model is deliberately
-ignored, so the first searches retain deterministic fallback ordering. The
-selector runs locally and does not upload profiles, credentials or model data.
-Measured HTTPS throughput and successful tunnel verification remain hard
-selection evidence; the model only orders candidates and cannot declare a
-server connected or bypass verification. Smart Idle candidate preparation and
-transactional handover continue independently and are not paused by this work.
+The existing lightweight on-device sparse logistic-regression model remains
+separate from the Smart Idle handover state machine. It learns only from
+VPN-confirmed outcomes; proxy-only and TCP preflight observations do not become
+training labels. After at least three confirmed samples, its
+context/protocol/latency prediction is promoted into candidate ordering, after
+live reachability and source reliability but before generic property priors.
+A cold model is deliberately ignored, so the first searches retain
+deterministic fallback ordering. The selector runs locally and does not upload
+profiles, credentials or model data. Measured HTTPS throughput and successful
+tunnel verification remain hard selection evidence; the model only orders
+candidates and cannot declare a server connected or bypass verification.
+Smart Idle candidate preparation and transactional handover continue
+independently and are not paused by this work.
 
 ## Platform notes
 
@@ -76,9 +77,7 @@ candidate host. When Smart Idle is enabled on Android, a separate foreground
 service keeps the Flutter process and candidate workers alive while the
 Activity is backgrounded. It shows an ongoing notification with a stop action;
 unlike explicit AI search, idle monitoring does not hold a CPU wake lock.
-Android traffic observation therefore continues while the user is in a
-bypassed app. Windows continues observing the TUN interface while the window
-is minimized.
+Windows continues observing the TUN interface while the window is minimized.
 
 The current reserve candidate engine is Xray-based and supports VLESS and
 Shadowsocks. Android uses a TUN-preserving native Xray core swap for these
@@ -104,10 +103,10 @@ retained-TUN mechanism is not claimed for Windows.
 5. Flutter runs an initial quick HTTPS probe through the actual VPN Network.
    On success, it keeps the gate active while the user is idle and stores the
    normal candidate config without installing it.
-6. The first subsequent TUN traffic delta indicates
-   user demand. Flutter runs a second quick HTTPS probe while application
-   packets remain blackholed. Only then does it install the normal candidate
-   config on the same TUN descriptor and release application traffic.
+6. The first subsequent TUN traffic delta indicates user demand. Flutter runs
+   a second quick HTTPS probe while application packets remain blackholed.
+   Only then does it install the normal candidate config on the same TUN
+   descriptor and release application traffic.
 7. If either probe or the normal-config commit fails, the gate remains closed
    and the check is retried. If the candidate core itself fails, the native
    manager restores its previous config where possible and Flutter attempts
@@ -128,10 +127,11 @@ keeps ordinary TUN traffic on a blackhole route throughout idle. On the first
 packet after user activity resumes, it runs another quick HTTPS probe before
 installing the normal routing config. That first packet may be dropped and
 retried; existing TCP sessions may break when the remote endpoint changes.
-This is not a promise of lossless session migration. Windows continues to rely on the existing Xray WFP leak-block
-mechanism while its process is restarted; that path requires separate native
-Windows validation before it can be described as an equivalent continuous
-gate. WireGuard/AmneziaWG does not yet have an in-place handover.
+This is not a promise of lossless session migration. Windows continues to rely
+on the existing Xray WFP leak-block mechanism while its process is restarted;
+that path requires separate native Windows validation before it can be
+described as an equivalent continuous gate. WireGuard/AmneziaWG does not yet
+have an in-place handover.
 
 ## Initial tuning values
 
