@@ -11,8 +11,8 @@ void main() {
     expect(policy.deepCandidates, 96);
     expect(policy.fastSeconds, 45);
     expect(policy.deepSeconds, 100);
-    expect(CandidateLab.meteredHandshakeGroup, 12);
-    expect(CandidateLab.handshakeGroup, 24);
+    expect(CandidateLab.meteredHandshakeGroup, 16);
+    expect(CandidateLab.handshakeGroup, 32);
   });
 
   test('remote policy accepts expanded counts and retains bounded wait times', () {
