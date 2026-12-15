@@ -34,7 +34,8 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   Process? _xray;
   Process? _wfpGateProcess;
   StreamSubscription<String>? _wfpGateOutput;
-  bool _wfpGateActive = false, _wfpGateLost = false, _switching = false;
+  bool _wfpGateActive = false, _wfpGateLost = false, _switching = false, _internalSwitchDisconnect = false;
+  int _manualDisconnectEpoch = 0;
   VpnServer? _activeServer;
   Map<String, String> _preResolvedEndpoints = {};
   @override bool get trafficGateActive => _wfpGateActive || _wfpGateLost;
@@ -214,6 +215,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       }
     }
     if (!_active || _stopping || _switching) throw StateError('Для смены нужен активный VPN');
+    final manualEpoch = _manualDisconnectEpoch;
     final previous = _activeServer;
     if (previous == null) throw StateError('Не сохранён профиль текущего VPN для отката');
     if (server.protocol == 'wireguard' && _bypassSites.isNotEmpty) {
@@ -233,6 +235,10 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       _preResolvedEndpoints = {};
       rethrow;
     }
+    if (manualEpoch != _manualDisconnectEpoch) {
+      _preResolvedEndpoints = {};
+      throw StateError('Переключение отменено пользователем');
+    }
     try {
       await _installWfpGate();
     } catch (_) {
@@ -241,11 +247,19 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     }
     _switching = true;
     try {
-      await disconnect();
+      if (manualEpoch != _manualDisconnectEpoch) throw StateError('Переключение отменено пользователем');
+      _internalSwitchDisconnect = true;
+      try { await disconnect(); } finally { _internalSwitchDisconnect = false; }
+      if (manualEpoch != _manualDisconnectEpoch) throw StateError('Переключение отменено пользователем');
       if (!_wfpGateActive || _active || _stopping) throw StateError('WFP gate or отключение прежнего туннеля не подтверждены');
       if (!await _connectAndVerify(server) || !_wfpGateActive) throw StateError('Новый сервер или WFP gate не прошли проверку');
+      if (manualEpoch != _manualDisconnectEpoch) throw StateError('Переключение отменено пользователем');
       _emit(ConnectionState.connected, 'Автопереключение подтверждено · WFP gate удерживается до финального допуска', httpsVerified: true);
     } catch (error) {
+      if (manualEpoch != _manualDisconnectEpoch) {
+        if (!_active && (_wfpGateActive || _wfpGateLost)) await _removeWfpGate();
+        rethrow;
+      }
       if (_wfpGateLost && !_wfpGateActive) {
         try {
           await _installWfpGate();
@@ -524,6 +538,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     return _probe.measure(info['address'] as String, quick:_quickProbe);
   }
   @override Future<void> disconnect() async {
+    if (!_internalSwitchDisconnect) _manualDisconnectEpoch++;
     _stopping = true; _epoch++; _probe.cancel();
     try {
       await stopCandidates();
