@@ -38,6 +38,11 @@ import '../platform/desktop_capabilities.dart';
 import '../core/site_bypass.dart';
 
 class VpnViewModel extends ChangeNotifier {
+  // The native engine's quick connect call has a 10 s ceiling. Keep the
+  // per-candidate wait longer than that, otherwise the outer timer kills a
+  // valid in-flight attempt before the engine can report its own timeout.
+  static const Duration quickSearchBudget = Duration(seconds: 45);
+  static const Duration quickCandidateAttempt = Duration(seconds: 12);
   VpnViewModel(this.engine, this.store, this.monitor, {
     Future<PublicCatalogResult> Function()? catalogLoader, NetworkAccessMonitor? accessMonitor, NetworkAnalyzer? networkAnalyzer, BaselineMonitor? baselineMonitor,
     CandidateLab Function(CandidateHost)? healthLabFactory, CandidateLab Function(ReserveCandidateHost)? reserveLabFactory, DateTime Function()? reserveClock,
@@ -560,7 +565,7 @@ class VpnViewModel extends ChangeNotifier {
     searchProgress.start(deep, DateTime.now());
     _searchVisited.clear();
     _searchCatalog = null;
-    _searchDeadline = DateTime.now().add(deep ? const Duration(minutes:12) : const Duration(seconds:15));
+    _searchDeadline = DateTime.now().add(deep ? const Duration(minutes:12) : quickSearchBudget);
     final reports = <String>[];
     final rounds = deep ? 4 : 2;
     final startedEpoch = _autoEpoch;
@@ -1140,7 +1145,7 @@ class VpnViewModel extends ChangeNotifier {
         } else {
           final available = _searchDeadline!.difference(DateTime.now());
           if (available <= Duration.zero) break;
-          await _quickAttempt(Duration(milliseconds: min(5000, available.inMilliseconds)));
+          await _quickAttempt(available < quickCandidateAttempt ? available : quickCandidateAttempt);
         }
         if (_localNetworkFailure) {
           autoStatus = 'Подбор остановлен: ошибка выбора базовой сети, серверы не оценивались';
