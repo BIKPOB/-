@@ -103,7 +103,8 @@ static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& 
     filter.displayData.name = const_cast<wchar_t*>(L"Quiet VPN block all physical IP except pre-resolved tunnel endpoints");
     filter.layerKey = layer;
     filter.subLayerKey = kGateSublayer;
-    filter.flags = FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT;
+    filter.providerKey = const_cast<GUID*>(&kGateProvider);
+    filter.flags = FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT | FWPM_FILTER_FLAG_PERSISTENT;
     filter.action.type = FWP_ACTION_BLOCK;
     filter.weight.type = FWP_UINT8;
     filter.weight.uint8 = 15;
@@ -114,6 +115,11 @@ static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& 
 
 
 static DWORD DeleteProviderFilters(HANDLE engine) {
+    FWPM_PROVIDER0* provider = nullptr;
+    DWORD providerStatus = FwpmProviderGetByKey0(engine, &kGateProvider, &provider);
+    if (providerStatus == FWP_E_PROVIDER_NOT_FOUND) return ERROR_SUCCESS;
+    if (providerStatus != ERROR_SUCCESS) return providerStatus;
+    FwpmFreeMemory0(reinterpret_cast<void**>(&provider));
     FWPM_FILTER_ENUM_TEMPLATE0 filterTemplate{};
     filterTemplate.providerKey = const_cast<GUID*>(&kGateProvider);
     HANDLE enumHandle = nullptr;
