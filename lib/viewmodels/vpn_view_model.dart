@@ -1025,6 +1025,9 @@ class VpnViewModel extends ChangeNotifier {
           sourceExposure: (s) => source.estimate(s, context, now:rankingTime).exposure,
         );
       }
+      if (!deep && adaptiveRankingEnabled) {
+        ordered = ConnectionStrategy.select(ordered, limit: 48, priority: priority);
+      }
       final recoveryRanked = _searchRecovery
           ? RecoveryPlanner.order(pool,recoveryHistory,context,rankingTime) : mixed;
       if (_searchRecovery) ordered = recoveryRanked.take(deep ? 24 : 12).toList();
