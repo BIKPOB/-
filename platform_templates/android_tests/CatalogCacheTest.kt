@@ -19,6 +19,18 @@ class CatalogCacheTest {
         val other = CatalogCache.sources.getValue("NiREvil/vless")
         assertEquals(listOf(other), CatalogCache.addresses(other))
     }
+    @Test fun allRestoredSourceGroupsAreScheduledForBackgroundRefresh() {
+        assertTrue(CatalogCache.sources.containsKey("igareck RU Mobile whitelist"))
+        assertTrue(CatalogCache.sources.containsKey("igareck RU Mobile-150"))
+        assertTrue(CatalogCache.sources.containsKey("igareck RU VLESS"))
+        assertTrue(CatalogCache.sources.containsKey("igareck RU Shadowsocks"))
+        assertTrue(CatalogCache.sources.containsKey("0xRadikal/Free-v2ray-Configs verified"))
+        assertTrue(CatalogCache.sources.containsKey("Au1rxx/free-vpn-subscriptions"))
+        assertTrue(CatalogCache.sources.containsKey("NiREvil/vless"))
+        assertTrue(CatalogCache.sources.containsKey("vair/VLESS alive"))
+        assertTrue(CatalogCache.sources.containsKey("barry-far/VLESS"))
+        assertTrue(CatalogCache.sources.containsKey("barry-far/Shadowsocks"))
+    }
     @Test fun candidateDoesNotOverwriteValidatedSnapshot() {
         val context: Context = RuntimeEnvironment.getApplication()
         val source = "NiREvil/vless"
