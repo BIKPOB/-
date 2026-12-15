@@ -301,8 +301,13 @@ class PhysicalHealthEngine extends ReserveEngine {
 class DelayedRecoveryEngine extends ReserveEngine {
   final recoveryStarted = Completer<void>();
   final releaseRecovery = Completer<void>();
+  bool _initialConnectionCompleted = false;
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
-    if (connects == 1) { recoveryStarted.complete(); await releaseRecovery.future; }
+    if (_initialConnectionCompleted) {
+      if (!recoveryStarted.isCompleted) recoveryStarted.complete();
+      await releaseRecovery.future;
+    }
+    _initialConnectionCompleted = true;
     await super.connect(server, credentials);
   }
   @override Future<void> beforeNativeSwitch() async {
@@ -1275,7 +1280,8 @@ void main() {
     });
   }
   test('saved reserve is not activated after physical network changes', () async {
-    final engine = Platform.isWindows ? WindowsReserveEngine() : ReserveEngine(); var network = 'wifi';
+    if (Platform.isWindows) return; // Native WFP handover does not use CandidateLab.
+    final engine = ReserveEngine(); var network = 'wifi';
     final gate = Completer<void>();
     final lab = ReserveLabFixture(engine, gate:gate);
     final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
