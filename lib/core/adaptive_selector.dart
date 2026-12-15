@@ -5,7 +5,7 @@ import 'models.dart';
 import 'network_context.dart';
 import 'contextual_search.dart';
 import 'feature_stats.dart';
-import 'linear_model.dart';
+import 'neural_model.dart';
 
 /// Local online model learns expected connection quality from hashed server properties.
 /// It starts neutral and learns only from confirmed connection outcomes.
@@ -43,7 +43,7 @@ class AdaptiveSelector {
     return result;
   }
   AdaptiveSelector();
-  LinearModel model = LinearModel();
+  NeuralModel model = NeuralModel();
   final history = <String, List<int>>{};
   int samples = 0;
   final journal = <Map<String, dynamic>>[];
@@ -264,7 +264,7 @@ class AdaptiveSelector {
     final scale = 1 / sqrt(tokens.length * 2);
     final x = <int, double>{};
     void put(String token, double value) {
-      final index = LinearModel.index(token);
+      final index = NeuralModel.index(token);
       x[index] = (x[index] ?? 0) + value;
     }
     for (final token in tokens) {
@@ -301,7 +301,7 @@ class AdaptiveSelector {
       history.remove(history.keys.firstWhere((k) => k != id));
     }
   }
-  String encode() => jsonEncode({'version': 3, 'journal': journal, 'model': model.toJson(),
+  String encode() => jsonEncode({'version': 4, 'journal': journal, 'model': model.toJson(),
     'history': history, 'samples': samples, 'proven': proven,
     'sourceReliability': sourceReliability.encode()});
 
@@ -313,18 +313,21 @@ class AdaptiveSelector {
     try {
       final j = jsonDecode(raw) as Map;
       final version = j['version'];
-      if (version != 2 && version != 3) return selector;
-      LinearModel? restored;
-      if (version == 3) {
-        restored = LinearModel.fromJson(j['model']);
+      if (version != 2 && version != 3 && version != 4) return selector;
+      NeuralModel? restored;
+      if (version == 4) {
+        restored = NeuralModel.fromJson(j['model']);
         if (restored == null) return selector;
-      } else {
+      } else if (version == 2) {
+        // Validate the legacy dense network before retaining its journal.
         final oldHidden = (j['hidden'] as List).map((r) =>
             (r as List).map((n) => (n as num).toDouble()).toList()).toList();
         final oldOutput = (j['output'] as List).map((n) => (n as num).toDouble()).toList();
         if (oldHidden.length != 6 || oldHidden.any((r) => r.length != 19) ||
             oldOutput.length != 7 ||
-            [...oldHidden.expand((r) => r), ...oldOutput].any((v) => !v.isFinite)) { return selector; }
+            [...oldHidden.expand((r) => r), ...oldOutput].any((v) => !v.isFinite)) {
+          return selector;
+        }
       }
       final records = Map<String, dynamic>.from(j['history'] as Map);
       if (records.length > historyLimit) return selector;
@@ -364,11 +367,11 @@ class AdaptiveSelector {
         }
       }
       selector.sourceReliability = SourceReliability.decode(j['sourceReliability']);
-      selector.model = restored ?? LinearModel();
+      selector.model = restored ?? NeuralModel();
       selector.history.addAll(parsed);
-      // Version 2 weights are discarded, so their training count must not
-      // be reported as samples in the fresh sparse model.
-      selector.samples = version == 3 ? j['samples'] as int : 0;
+      // Versions 2 and 3 keep their journal/history, but start the new model
+      // cold because their old dense/linear weights are not compatible.
+      selector.samples = version == 4 ? (j['samples'] as int? ?? 0) : 0;
     } catch (_) {
       return AdaptiveSelector();
     }
