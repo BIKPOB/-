@@ -48,6 +48,7 @@ static DWORD AddBlockFilter(HANDLE engine, const GUID& layer, const GUID& key,
     filter.displayData.name = const_cast<wchar_t*>(L"Quiet VPN temporary physical-interface traffic gate");
     filter.layerKey = layer;
     filter.subLayerKey = kGateSublayer;
+    filter.flags = FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT;
     filter.action.type = FWP_ACTION_BLOCK;
     filter.weight.type = FWP_UINT8;
     filter.weight.uint8 = 15;
