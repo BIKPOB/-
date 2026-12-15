@@ -347,20 +347,6 @@ class VpnViewModel extends ChangeNotifier {
     } catch(_) { /* Offline rules remain available. */ }
     await _saveLab();
   }
-  static List<VpnServer> _transportDiversity(List<VpnServer> ranked) {
-    final groups=<String,List<VpnServer>>{};
-    for(final s in ranked) {
-      final q=Uri.tryParse(s.profile)?.queryParameters;
-      final key='${s.source}|${s.protocol}|${q?['type']??"tcp"}|${q?['security']??"none"}';
-      groups.putIfAbsent(key,()=>[]).add(s);
-    }
-    final result=<VpnServer>[];
-    for(var round=0;;round++) {
-      var added=false;
-      for(final group in groups.values) {if(round<group.length){result.add(group[round]);added=true;}}
-      if(!added) return result;
-    }
-  }
   bool get _desktop => engine is DesktopCapabilities;
   bool get _requiresSpeed => _desktop || engine is CandidateHost;
   int get targetBytesPerSecond => _requiresSpeed ? SpeedPolicy.networkTarget(_selectionTarget) : _selectionTarget ?? 131072;
