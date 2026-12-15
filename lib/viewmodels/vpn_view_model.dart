@@ -764,8 +764,13 @@ class VpnViewModel extends ChangeNotifier {
         !_searchVisited.contains(ConnectionStrategy.profileKey(s)) &&
         !(engine is SiteBypassHost && (engine as SiteBypassHost).bypassSites.isNotEmpty && s.protocol == 'wireguard') &&
         (!_desktop || s.protocol != 'vless' || ConnectionStrategy.protectedVless(s))).toList();
+      final sourceGroupCounts = <String,int>{};
+      for (final server in pool) {
+        sourceGroupCounts.update(PublicCatalog.sourceGroup(server), (count) => count + 1, ifAbsent: () => 1);
+      }
       autoAttemptReports.add('База: ${catalog.status}\n'
-        '${['wireguard', 'vless', 'shadowsocks'].map((p) => '$p: ${pool.where((s) => s.protocol == p).length} профилей').join('; ')}');
+        '${['wireguard', 'vless', 'shadowsocks'].map((p) => '$p: ${pool.where((s) => s.protocol == p).length} профилей').join('; ')}\n'
+        'Группы источников: ${sourceGroupCounts.entries.map((entry) => '${entry.key}: ${entry.value}').join('; ')}');
       final rotationData = Map<String,dynamic>.from((_labStorage['rotation'] as Map?) ?? {});
       final rotation = SearchRotation(rotationData);
       final rotationNetwork = sha256.convert(utf8.encode(context.environmentKey)).toString();
