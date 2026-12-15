@@ -1372,15 +1372,15 @@ class VpnViewModel extends ChangeNotifier {
       _reserveTimer=null; unawaited(_watchReserve());
     });
   }
-  Future<void> _tryWireGuardReserve(List<VpnServer> candidates,
+  Future<void> _tryNativeReserve(List<VpnServer> candidates,
       NetworkContext context, int currentSpeed, bool Function() live) async {
     final previous = activeServer;
     if (previous == null || engine is! NativeHandoverHost) {
-      reserveStatus = 'Нативная смена WireGuard/AWG недоступна на этом движке';
+      reserveStatus = 'Нативное переключение недоступно на этом движке';
       return;
     }
     if (candidates.isEmpty) {
-      reserveStatus = 'В каталоге нет другого профиля WireGuard/AWG для проверки';
+      reserveStatus = 'В каталоге нет другого профиля для проверки';
       return;
     }
     final start = _reserveCursor % candidates.length;
@@ -1391,7 +1391,7 @@ class VpnViewModel extends ChangeNotifier {
     var candidateProved = false;
     _handoverInProgress = true;
     autoSelecting = true;
-    reserveStatus = 'Проверка WireGuard/AWG через действующий VPN · ${candidate.source}';
+    reserveStatus = 'Проверка резервного ${candidate.protocol} через защищённый туннель · ${candidate.source}';
     _notify();
 
     Future<bool> waitForVerified({bool restoring = false}) async {
@@ -1414,13 +1414,13 @@ class VpnViewModel extends ChangeNotifier {
       connectionVerified = false;
       internetVerified = false;
       measuredBytesPerSecond = null;
-      connectionStage = 'Возврат к предыдущему WireGuard/AWG peer';
+      connectionStage = 'Возврат к предыдущему профилю ${previous.protocol}';
       _connectionEpoch++;
       _notify();
       if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
       await host.switchTunnel(previous);
       if (!await waitForVerified(restoring: true)) {
-        throw StateError('Предыдущий WireGuard/AWG peer не подтвердил HTTPS после отката');
+        throw StateError('Предыдущий профиль не подтвердил HTTPS после отката');
       }
       measuredBytesPerSecond = currentSpeed > 0 ? currentSpeed : null;
       if (Platform.isWindows && engine is TrafficGateHost &&
@@ -1438,13 +1438,13 @@ class VpnViewModel extends ChangeNotifier {
       connectionVerified = false;
       internetVerified = false;
       measuredBytesPerSecond = null;
-      connectionStage = 'Проверка нового WireGuard/AWG peer без закрытия TUN';
+      connectionStage = Platform.isWindows ? 'Проверка нового профиля под WFP gate' : 'Проверка нового WireGuard/AWG peer без закрытия TUN';
       _connectionEpoch++;
       _notify();
       if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
       await host.switchTunnel(candidate);
       if (!await waitForVerified()) {
-        throw StateError('Новый WireGuard/AWG peer не прошёл HTTPS-проверку');
+        throw StateError('Новый профиль не прошёл HTTPS-проверку');
       }
       if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(false);
       final measured = await host.probeHandoverTunnel(quick: false)
@@ -1454,10 +1454,10 @@ class VpnViewModel extends ChangeNotifier {
           (measured['delay'] as num?)?.toInt();
       candidateProved = (measured['delay'] as num? ?? -1) >= 0 || measured['httpsVerified'] == true;
       if (!candidateProved || speed <= 0) {
-        throw StateError('Новый peer не подтвердил HTTPS и реальную скорость');
+        throw StateError('Новый профиль не подтвердил HTTPS и реальную скорость');
       }
       if (!live()) {
-        reserveStatus = 'Поиск резерва отменён · возвращаем прежний peer';
+        reserveStatus = 'Поиск резерва отменён · возвращаем прежний профиль';
         await restorePrevious();
         return;
       }
@@ -1466,7 +1466,7 @@ class VpnViewModel extends ChangeNotifier {
           speed: speed, current: currentSpeed, target: targetBytesPerSecond,
           measuredAt: now, now: now) ||
           !context.sameConnection(await _network()) || !live()) {
-        reserveStatus = 'WireGuard/AWG проверен, но преимущества для переключения недостаточно · возврат к прежнему peer';
+        reserveStatus = 'Резерв проверен, но преимущества недостаточно · возврат к прежнему профилю';
         await restorePrevious();
         return;
       }
@@ -1480,7 +1480,7 @@ class VpnViewModel extends ChangeNotifier {
       internetVerified = true;
       await _remember(candidate, context, latency, 'verified', speed: speed,
           reward: .2 + .8 * (speed / (speed + targetBytesPerSecond)));
-      reserveStatus = 'WireGuard/AWG переключён · HTTPS подтверждён · ${(speed * 8 / 1000000).toStringAsFixed(1)} Мбит/с';
+      reserveStatus = '${candidate.protocol} переключён · HTTPS подтверждён · ${(speed * 8 / 1000000).toStringAsFixed(1)} Мбит/с';
     } catch (error) {
       if (!candidateProved && reserveEnabled && !_disposed) {
         try {
@@ -1490,14 +1490,14 @@ class VpnViewModel extends ChangeNotifier {
           }
         } catch (_) {}
       }
-      reserveStatus = 'Новый WireGuard/AWG peer не прошёл проверку · возвращаем прежний';
+      reserveStatus = 'Резервный профиль не прошёл проверку · возвращаем прежний';
       _notify();
       try {
         await restorePrevious();
-        reserveStatus = 'Прежний WireGuard/AWG peer восстановлен';
+        reserveStatus = 'Прежний профиль восстановлен';
       } catch (_) {
         reserveEnabled = false;
-        reserveStatus = 'Откат WireGuard/AWG не подтверждён · автоматические переключения остановлены';
+        reserveStatus = 'Откат не подтверждён · автоматические переключения остановлены';
       }
     } finally {
       if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(false);
@@ -1544,7 +1544,8 @@ class VpnViewModel extends ChangeNotifier {
         final rankAt=_reserveNow();
         final activeProtocol = activeServer?.protocol;
         final candidates=PublicCatalog.diverse([..._imports,...catalog.servers].where((s)=>
-          (activeProtocol == 'wireguard' ? s.protocol == 'wireguard' : s.protocol != 'wireguard') &&
+          (Platform.isWindows && activeProtocol == 'wireguard' ? true :
+            activeProtocol == 'wireguard' ? s.protocol == 'wireguard' : s.protocol != 'wireguard') &&
           s.profile!=activeServer?.profile && _handoverPolicy.eligible(s.profile,rankAt) &&
           (!_desktop || s.protocol!='vless' || ConnectionStrategy.protectedVless(s))).toList())
           ..sort((a,b) {
@@ -1555,7 +1556,7 @@ class VpnViewModel extends ChangeNotifier {
                 .compareTo(_selector.experienceScore(a,context,now:rankAt));
           });
         if (activeProtocol == 'wireguard') {
-          await _tryWireGuardReserve(candidates, context, currentSpeed, live);
+          await _tryNativeReserve(candidates, context, currentSpeed, live);
           return;
         }
         if (candidates.isNotEmpty) {
