@@ -78,7 +78,6 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   }
   Future<void> _installWfpGate() async {
     if (_wfpGateActive) return;
-    _wfpGateLost = false;
     final network = await _system('network');
     final index = network['physicalInterfaceIndex'];
     final rawIndices = network['physicalInterfaceIndices'];
@@ -109,6 +108,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       (line) {
         if (line.trim() == 'READY' && !ready.isCompleted) {
           _wfpGateActive = true;
+          _wfpGateLost = false;
           ready.complete();
         } else if (line.startsWith('ERROR') && !ready.isCompleted) {
           ready.completeError(StateError(line));
@@ -145,25 +145,38 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     }
   }
 
+  Future<void> _cleanupPersistentWfpGate() async {
+    final result = await Process.run(_file('quietvpn-wfp-gate.exe'), ['cleanup'],
+        runInShell: false).timeout(const Duration(seconds: 10));
+    if (result.exitCode != 0) {
+      throw StateError('Не удалось удалить сохранённые WFP-фильтры (${result.exitCode})');
+    }
+    _wfpGateActive = false;
+    _wfpGateLost = false;
+  }
+
   Future<void> _removeWfpGate() async {
     final process = _wfpGateProcess;
     _wfpGateProcess = null;
-    _wfpGateActive = false;
-    _wfpGateLost = false;
     if (process != null) {
       try {
         process.stdin.writeln('release');
         await process.stdin.flush();
         await process.stdin.close();
-        await process.exitCode.timeout(const Duration(seconds: 5));
+        final code = await process.exitCode.timeout(const Duration(seconds: 5));
+        if (code != 0) _wfpGateLost = true;
       } catch (_) {
         process.kill();
         try { await process.exitCode.timeout(const Duration(seconds: 3)); } catch (_) {}
+        _wfpGateLost = true;
       }
     }
     final output = _wfpGateOutput;
     _wfpGateOutput = null;
     await output?.cancel();
+    // Also run idempotent cleanup if the helper crashed between gate install
+    // and explicit release. Persistent WFP filters survive that process exit.
+    await _cleanupPersistentWfpGate();
   }
 
   Future<bool> _connectAndVerify(VpnServer server) async {
@@ -275,6 +288,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   @override Future<void> initialize() async {
     await _verifyBundle();
     await _system('check');
+    await _cleanupPersistentWfpGate();
     final support = await getApplicationSupportDirectory();
     _bypassFile = File('${support.path}\\site-bypass.json');
     if (await _bypassFile!.exists()) {
