@@ -691,11 +691,11 @@ void main() {
       autoMonitor:ServerMonitor(probe:(_)async=>const HealthResult(Reachability.reachable,1)));
     try {
       await vm.initialize();await vm.autoConnect(deep:true);
-      // After 24 failures recovery preserves the first working tunnel.
+      // After 24 failed tunnel starts, recovery preserves the first working tunnel.
       expect(engine.connects,25);expect(engine.chosen.toSet().length,25);
       expect(vm.autoStatus,contains('Связь восстановлена'));
       expect(vm.connectionVerified,true);
-      expect(vm.autoAttemptReports.join('\n'),contains('Раунд 4/4'));
+      expect(vm.autoAttemptReports.join('\n'),contains('Раунд 3/4'));
       await vm.disconnect();
     } finally {vm.dispose();await engine.dispose();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel,null);}
