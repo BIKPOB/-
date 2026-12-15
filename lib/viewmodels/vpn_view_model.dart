@@ -435,8 +435,8 @@ class VpnViewModel extends ChangeNotifier {
     // Genuine HTTPS confirmation is useful even without a speed download.
     // Never turn an interrupted/failed preflight into a negative training label.
     final proved = outcome == 'verified' || outcome == 'usable';
-    // The neural classifier is trained on confirmed VPN outcomes, never on
-    // proxy-only handshakes or missing/ambiguous network observations.
+    // The adaptive quality model is trained only on confirmed VPN outcomes,
+    // never on proxy-only handshakes or missing/ambiguous network observations.
     if (proved) {
       _selector.observe(server, context.type, latency, success:true,
         context:context, reward:reward ?? .65);
@@ -963,7 +963,7 @@ class VpnViewModel extends ChangeNotifier {
         _selector.record(server, context, 'preflight_unreachable');
       }
       clearRankCaches(); // the journal changed: recentPriority of these servers is now -1
-      // Ten-minute scheduling cooldown, not neural training or a permanent ban.
+      // Ten-minute scheduling cooldown, not a learning label or a permanent ban.
       if (failedPreflight.isNotEmpty) {
         try { await store.saveSelector(_selector.encode()); } catch (_) { }
         if (cancelled()) return;
