@@ -184,3 +184,18 @@ VLESS-alive, and barry-far VLESS/Shadowsocks. Android background refresh caches
 all these feeds. Existing first-six cache ordinals are kept unchanged so an
 upgrade cannot mislabel previously cached snapshots. Source labels describe
 provenance only; they are not trust or availability ratings.
+
+## Expanded server selection and restored source groups
+
+Quick search now screens up to 48 proxy candidates in its unchanged 15-second
+overall window. The first Xray handshake batch is 32 candidates on unmetered
+networks and 16 on metered networks; existing per-candidate HTTPS timeouts and
+the 800 ms first-success grace are unchanged. Deep search expands to 96
+candidates while retaining the existing 100-second proxy-screening budget and
+per-candidate timeout. The tunnel-attempt queue is capped at 16 quick / 32 deep.
+
+Tunnel ordering restores the historical protocol groups: WireGuard, then
+Shadowsocks, then VLESS. A successful HTTPS proxy check is only screening
+evidence and cannot push a VLESS tunnel ahead of WireGuard. Source rotation
+retains Au1rxx, NiREvil, igareck (mobile/VLESS/Shadowsocks), 0xRadikal,
+vair and barry-far feeds. OpenVPN, VPN Gate and Proton VPN remain excluded.
