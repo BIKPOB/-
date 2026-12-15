@@ -159,8 +159,10 @@ void main() {
         if (random.nextDouble() < .1) {
           row.remove('profileId');
         }
-        if (random.nextDouble() < .1) row['bytesPerSecond'] =
-          [0, 5000, 90000][random.nextInt(3)];
+        if (random.nextDouble() < .1) {
+          row['bytesPerSecond'] =
+              [0, 5000, 90000][random.nextInt(3)];
+        }
       }
       for (final proofs in model.proven.values) {
         for (final proof in proofs) {
