@@ -63,24 +63,29 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 6 || std::wstring(argv[1]) != L"install")
         return Fail(L"usage: quietvpn-wfp-gate.exe install --interface-index N --allow EXE [--allow EXE]", ERROR_INVALID_PARAMETER);
 
-    DWORD interfaceIndex = 0;
+    std::vector<DWORD> interfaceIndices;
     std::vector<std::wstring> allowedPaths;
     for (int i = 2; i < argc; ++i) {
         const std::wstring arg(argv[i]);
         if (arg == L"--interface-index" && i + 1 < argc) {
-            interfaceIndex = static_cast<DWORD>(_wtoi(argv[++i]));
+            interfaceIndices.push_back(static_cast<DWORD>(_wtoi(argv[++i])));
         } else if (arg == L"--allow" && i + 1 < argc) {
             allowedPaths.emplace_back(argv[++i]);
         } else {
             return Fail(L"invalid argument", ERROR_INVALID_PARAMETER);
         }
     }
-    if (!interfaceIndex || allowedPaths.empty())
+    if (interfaceIndices.empty() || allowedPaths.empty())
         return Fail(L"missing interface or allowed engine", ERROR_INVALID_PARAMETER);
 
-    NET_LUID interfaceLuid{};
-    DWORD status = ConvertInterfaceIndexToLuid(interfaceIndex, &interfaceLuid);
-    if (status != NO_ERROR) return Fail(L"ConvertInterfaceIndexToLuid", status);
+    std::vector<NET_LUID> interfaceLuids;
+    for (const auto index : interfaceIndices) {
+        NET_LUID luid{};
+        const DWORD convertStatus = ConvertInterfaceIndexToLuid(index, &luid);
+        if (convertStatus != NO_ERROR) return Fail(L"ConvertInterfaceIndexToLuid", convertStatus);
+        interfaceLuids.push_back(luid);
+    }
+    DWORD status = ERROR_SUCCESS;
 
     std::vector<FWP_BYTE_BLOB*> appIds;
     for (const auto& path : allowedPaths) {
@@ -112,8 +117,15 @@ int wmain(int argc, wchar_t** argv) {
     sublayer.displayData.name = const_cast<wchar_t*>(L"Quiet VPN handover gate");
     sublayer.weight = 0xF000;
     if (status == ERROR_SUCCESS) status = FwpmSubLayerAdd0(engine, &sublayer, nullptr);
-    if (status == ERROR_SUCCESS) status = AddBlockFilter(engine, FWPM_LAYER_ALE_AUTH_CONNECT_V4, kGateV4, interfaceLuid, appIds);
-    if (status == ERROR_SUCCESS) status = AddBlockFilter(engine, FWPM_LAYER_ALE_AUTH_CONNECT_V6, kGateV6, interfaceLuid, appIds);
+    for (size_t i = 0; status == ERROR_SUCCESS && i < interfaceLuids.size(); ++i) {
+        GUID v4Key = kGateV4;
+        GUID v6Key = kGateV6;
+        v4Key.Data1 ^= interfaceIndices[i];
+        v6Key.Data1 ^= interfaceIndices[i];
+        status = AddBlockFilter(engine, FWPM_LAYER_ALE_AUTH_CONNECT_V4, v4Key, interfaceLuids[i], appIds);
+        if (status == ERROR_SUCCESS)
+            status = AddBlockFilter(engine, FWPM_LAYER_ALE_AUTH_CONNECT_V6, v6Key, interfaceLuids[i], appIds);
+    }
     if (status == ERROR_SUCCESS) {
         status = FwpmTransactionCommit0(engine);
         if (status == ERROR_SUCCESS) transaction = false;
