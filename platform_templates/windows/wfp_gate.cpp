@@ -4,6 +4,7 @@
 #include <iphlpapi.h>
 #include <rpcdce.h>
 #include <iostream>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
