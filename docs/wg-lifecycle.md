@@ -59,8 +59,13 @@ userspace device. This updates peer/interface settings without calling
 and its TUN descriptor.
 
 The Java backend resolves new peer endpoints before applying the update and
-keeps the last committed `Config`. If the new IPC configuration is rejected,
-it attempts to apply the previous configuration before returning an error.
+keeps the last committed `Config`. It permits in-place changes only when the
+Android `VpnService.Builder` configuration is unchanged: interface addresses,
+DNS/search domains, app exclusions/inclusions, MTU, peer count and AllowedIPs
+must match. Those settings define routes and interface state outside the
+userspace device; changing them requires rebuilding the TUN and is rejected.
+If the new IPC configuration is rejected, or the updated sockets cannot be
+protected, it attempts to apply the previous configuration before returning an error.
 The Flutter engine then verifies HTTPS through Android's actual system VPN
 network. If verification fails, Smart Idle reapplies the previous profile and
 verifies it again.
