@@ -217,11 +217,49 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
 
   /// Prepare a verified candidate behind a fail-closed TUN gate. The normal
   /// config is held until the first user packet arrives and passes a fresh probe.
+  @override Future<Map<String, dynamic>> probeHandoverTunnel({required bool quick}) async =>
+      await _stage.invokeMapMethod<String, dynamic>('tunnelProbe', {'quick': quick}) ?? <String, dynamic>{};
+
   @override Future<void> switchTunnel(VpnServer server) async {
-    if (_stopping || _disposed || _active == 'wireguard' ||
-        !{'vless', 'shadowsocks'}.contains(server.protocol) ||
+    if (_stopping || _disposed) throw StateError('VPN останавливается');
+    if (_active == 'wireguard') {
+      if (server.protocol != 'wireguard') {
+        throw StateError('Нативная смена без разрыва пока поддерживает только WireGuard/AmneziaWG → WireGuard/AmneziaWG');
+      }
+      final token = ++_epoch;
+      _verified = false;
+      _starting = true;
+      _emit(ConnectionState.connecting, 'Обновление peer в действующем WireGuard TUN');
+      try {
+        await _wg.invokeMethod<void>('reconfigure', {'profile': server.profile})
+            .timeout(const Duration(seconds: 15));
+        if (token != _epoch || _stopping || _disposed) return;
+        final probe = await _stage.invokeMapMethod<String, dynamic>(
+            'tunnelProbe', {'quick': true}).timeout(const Duration(seconds: 12));
+        if (token != _epoch || _stopping || _disposed) return;
+        final delay = (probe?['delay'] as num?)?.toInt();
+        if (delay == null || delay < 0 || probe?['httpsVerified'] != true) {
+          throw StateError('Новый WireGuard peer не прошёл HTTPS через действующий VPN: '
+              '${probe?['detail'] ?? 'нет ответа'}');
+        }
+        _verified = true;
+        _starting = false;
+        _emit(ConnectionState.connected,
+            'WireGuard/AmneziaWG обновлён · HTTPS подтверждён · $delay мс',
+            probe?['quality'] == true, null, true, delay);
+        return;
+      } catch (_) {
+        if (token == _epoch) {
+          _starting = false;
+          _verified = false;
+          _emit(ConnectionState.error, 'Смена WireGuard/AWG peer не подтверждена; требуется восстановление прежней конфигурации');
+        }
+        rethrow;
+      }
+    }
+    if (!{'vless', 'shadowsocks'}.contains(server.protocol) ||
         (_xrayState != 'CONNECTED' && !_handoverGateActive)) {
-      throw StateError('Безразрывная смена доступна только для активного Xray VPN');
+      throw StateError('Безразрывная смена доступна только внутри одного VPN-движка');
     }
     final wasGateActive = _handoverGateActive;
     await _stage.invokeMethod<void>('cancelProbe')
