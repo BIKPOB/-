@@ -236,9 +236,11 @@ Future<void> firstWinsLab() async {
   // destinations can be blocked while a later independent destination works.
   host=Host();
   final later=LaterControlPassProbe();
-  results=await firstWinsRun(host,later);
+  results=await CandidateLab(host,probe:later).run([fixture(1)],deep:false,metered:true,
+    target:1000000,firstWins:true,routeValid:()async=>true,status:(_){});
   check(later.hosts.length==4 && results.length==1 && results.single.latencyMs==18,
-    'Expanded HTTPS race rejected a candidate before later controls answered: hosts=${later.hosts.join(',')}; results=${results.map((r)=>'${r.server.id}:${r.latencyMs}:${r.error}').join('|')}');
+    'Expanded HTTPS race rejected a candidate before later controls answered '
+    '(hosts: ${later.hosts.join(',')}; results: ${results.map((r)=>'${r.server.id}:${r.latencyMs}:${r.error}').join('|')})');
 }
 class CountingHost extends Host {
   int lookups=0;
