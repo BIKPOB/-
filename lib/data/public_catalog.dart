@@ -123,6 +123,26 @@ class PublicCatalog {
       b[0] == 192 && b[1] == 168 || b[0] == 100 && b[1] >= 64 && b[1] <= 127);
   }
 
+  /// Restored source families. Keep the original source label separately for
+  /// diagnostics and provenance; these are discovery groups, not trust ratings.
+  static String sourceGroup(VpnServer server) {
+    final sourceName = server.source;
+    if (sourceName == recoverySource || sourceName == 'igareck RU Mobile-150') {
+      return 'RU Mobile whitelist';
+    }
+    if (sourceName == 'igareck RU VLESS') return 'igareck · VLESS';
+    if (sourceName == 'igareck RU Shadowsocks') return 'igareck · Shadowsocks';
+    if (sourceName == '0xRadikal/Free-v2ray-Configs verified') return '0xRadikal · verified feed';
+    if (sourceName == source) return 'Au1rxx · general subscription';
+    if (sourceName == 'NiREvil/vless') {
+      return server.protocol == 'wireguard' ? 'NiREvil · WireGuard' : 'NiREvil · VLESS';
+    }
+    if (sourceName == 'vair/VLESS alive') return 'vair · VLESS alive';
+    if (sourceName == 'barry-far/VLESS') return 'barry-far · VLESS';
+    if (sourceName == 'barry-far/Shadowsocks') return 'barry-far · Shadowsocks';
+    return sourceName;
+  }
+
   /// Round-robin sources; upstream 'verified' is never a local quality result.
   static List<VpnServer> diverse(List<VpnServer> input, {int? limit}) {
     final groups = <String, List<VpnServer>>{};
