@@ -42,6 +42,7 @@ class VpnViewModel extends ChangeNotifier {
   // per-candidate wait longer than that, otherwise the outer timer kills a
   // valid in-flight attempt before the engine can report its own timeout.
   static const Duration quickSearchBudget = Duration(seconds: 45);
+  static const Duration quickNativeConnectTimeout = Duration(seconds: 10);
   static const Duration quickCandidateAttempt = Duration(seconds: 12);
   VpnViewModel(this.engine, this.store, this.monitor, {
     Future<PublicCatalogResult> Function()? catalogLoader, NetworkAccessMonitor? accessMonitor, NetworkAnalyzer? networkAnalyzer, BaselineMonitor? baselineMonitor,
@@ -2003,8 +2004,9 @@ class VpnViewModel extends ChangeNotifier {
       });
       _notify();
       // A native start call cannot hold the entire UI indefinitely.
-      await engine.connect(server, auth).timeout(Duration(seconds:
-        _quickAutoSearch && automatic ? 10 : automatic ? 70 : 100));
+      await engine.connect(server, auth).timeout(
+        _quickAutoSearch && automatic ? quickNativeConnectTimeout
+            : Duration(seconds: automatic ? 70 : 100));
     } catch (error) {
       if (selectedAutomatically && selectionEpoch != _autoEpoch) return;
       _localNetworkFailure = error is PlatformException && error.code == 'BASE_NETWORK';
