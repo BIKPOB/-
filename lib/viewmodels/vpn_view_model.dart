@@ -435,17 +435,20 @@ class VpnViewModel extends ChangeNotifier {
     // Genuine HTTPS confirmation is useful even without a speed download.
     // Never turn an interrupted/failed preflight into a negative training label.
     final proved = outcome == 'verified' || outcome == 'usable';
-    // The adaptive quality model is trained only on confirmed VPN outcomes,
-    // never on proxy-only handshakes or missing/ambiguous network observations.
-    if (proved) {
-      _selector.observe(server, context.type, latency, success:true,
-        context:context, reward:reward ?? .65);
-    }
     // A common network failure must not condemn a subscription/server.
     final recorded = _searchRecovery && !proved &&
         (outcome == 'unconfirmed' || outcome == 'slow_or_unstable')
         ? 'recovery_unconfirmed'
         : _searchAccess?.learningOutcome(outcome, context, DateTime.now()) ?? outcome;
+    // Train both sides of the on-device model, but only on outcomes classified
+    // as server-specific VPN evidence. Proxy-only, interrupted and ambiguous
+    // network observations never become negative labels.
+    final confirmedFailure = !proved && !context.ambiguous &&
+        (recorded == 'unconfirmed' || recorded == 'slow_or_unstable');
+    if (proved || confirmedFailure) {
+      _selector.observe(server, context.type, latency, success:proved,
+        context:context, reward:proved ? (reward ?? .65) : 0.0);
+    }
     _recordFeatures(server, context, recorded, evidence: evidence);
     if (_searchRecovery && proved) {
       final history = RecoveryHistory(_labStorage['recoveryHistory']);
