@@ -39,6 +39,28 @@ jobs:
           PYSDK
       - name: Generate Android runner
         run: python tools/bootstrap.py --platforms android
+      - name: Configure persistent Android release signing
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          QUIET_VPN_KEYSTORE_BASE64: ${{ secrets.QUIET_VPN_KEYSTORE_BASE64 }}
+          QUIET_VPN_KEYSTORE_PASSWORD: ${{ secrets.QUIET_VPN_KEYSTORE_PASSWORD }}
+          QUIET_VPN_KEY_ALIAS: ${{ secrets.QUIET_VPN_KEY_ALIAS }}
+          QUIET_VPN_KEY_PASSWORD: ${{ secrets.QUIET_VPN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${QUIET_VPN_KEYSTORE_BASE64:?Add QUIET_VPN_KEYSTORE_BASE64 in repository Actions secrets}"
+          : "${QUIET_VPN_KEYSTORE_PASSWORD:?Add QUIET_VPN_KEYSTORE_PASSWORD in repository Actions secrets}"
+          : "${QUIET_VPN_KEY_ALIAS:?Add QUIET_VPN_KEY_ALIAS in repository Actions secrets}"
+          : "${QUIET_VPN_KEY_PASSWORD:?Add QUIET_VPN_KEY_PASSWORD in repository Actions secrets}"
+          printf '%s' "$QUIET_VPN_KEYSTORE_BASE64" | base64 --decode > android/app/quiet-vpn-release.jks
+          test -s android/app/quiet-vpn-release.jks
+          cat > android/key.properties <<EOF
+          storeFile=app/quiet-vpn-release.jks
+          storePassword=$QUIET_VPN_KEYSTORE_PASSWORD
+          keyAlias=$QUIET_VPN_KEY_ALIAS
+          keyPassword=$QUIET_VPN_KEY_PASSWORD
+          EOF
+          chmod 600 android/key.properties android/app/quiet-vpn-release.jks
       - uses: actions/cache@v4
         id: awg-cache
         with:
@@ -66,6 +88,8 @@ jobs:
       - name: Test native WireGuard and browser integration
         run: python tools/test_native.py
       - name: Verify APK and record build metadata
+        env:
+          REQUIRE_RELEASE_SIGNING: ${{ github.ref == 'refs/heads/main' }}
         run: |
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/quiet-vpn-android.apk
