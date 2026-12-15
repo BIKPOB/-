@@ -38,12 +38,10 @@ import '../platform/desktop_capabilities.dart';
 import '../core/site_bypass.dart';
 
 class VpnViewModel extends ChangeNotifier {
-  // The native engine's quick connect call has a 10 s ceiling. Keep the
-  // per-candidate wait longer than that, otherwise the outer timer kills a
-  // valid in-flight attempt before the engine can report its own timeout.
-  static const Duration quickSearchBudget = Duration(seconds: 45);
-  static const Duration quickNativeConnectTimeout = Duration(seconds: 10);
-  static const Duration quickCandidateAttempt = Duration(seconds: 12);
+  // Keep the quick search bounded; engine startup failures must be surfaced
+  // promptly instead of extending the user-visible wait.
+  static const Duration quickSearchBudget = Duration(seconds: 15);
+  static const Duration quickCandidateAttempt = Duration(seconds: 5);
   VpnViewModel(this.engine, this.store, this.monitor, {
     Future<PublicCatalogResult> Function()? catalogLoader, NetworkAccessMonitor? accessMonitor, NetworkAnalyzer? networkAnalyzer, BaselineMonitor? baselineMonitor,
     CandidateLab Function(CandidateHost)? healthLabFactory, CandidateLab Function(ReserveCandidateHost)? reserveLabFactory, DateTime Function()? reserveClock,
@@ -1146,7 +1144,7 @@ class VpnViewModel extends ChangeNotifier {
         } else {
           final available = _searchDeadline!.difference(DateTime.now());
           if (available <= Duration.zero) break;
-          await _quickAttempt(available < quickCandidateAttempt ? available : quickCandidateAttempt);
+          await _quickAttempt(Duration(milliseconds:min(5000,available.inMilliseconds)));
         }
         if (_localNetworkFailure) {
           autoStatus = 'Подбор остановлен: ошибка выбора базовой сети, серверы не оценивались';
@@ -2005,7 +2003,7 @@ class VpnViewModel extends ChangeNotifier {
       _notify();
       // A native start call cannot hold the entire UI indefinitely.
       await engine.connect(server, auth).timeout(
-        _quickAutoSearch && automatic ? quickNativeConnectTimeout
+        _quickAutoSearch && automatic ? const Duration(seconds: 10)
             : Duration(seconds: automatic ? 70 : 100));
     } catch (error) {
       if (selectedAutomatically && selectionEpoch != _autoEpoch) return;
