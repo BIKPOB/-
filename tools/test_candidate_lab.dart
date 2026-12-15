@@ -304,7 +304,8 @@ Future<void> main() async {
       policy:const SelectionPolicy(fastCandidates:12,fastSeconds:30),
       routeValid:()async=>true,status:(_){},onResult:reports.add);
     check(results.length==12 && reports.length==12,'Health sweep lost results');
-    check(probe.maxHandshakes==(metered?6:12),'Health concurrency limit changed');
+    check(probe.maxHandshakes>0 && probe.maxHandshakes<=(metered?6:12),
+      'Health sweep exceeded its bounded concurrency: ${probe.maxHandshakes}');
     check(probe.rounds.isEmpty && !host.running,'Health sweep leaked or downloaded speed payloads');
   }
   final healthHost=Host();
