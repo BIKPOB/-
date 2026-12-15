@@ -1481,13 +1481,13 @@ class VpnViewModel extends ChangeNotifier {
           try {
           if (!allowed() || !context.sameConnection(await _network())) return false;
           if (engine is NativeHandoverHost &&
-              previous.protocol != 'wireguard' && server.protocol != 'wireguard') {
+              (Platform.isWindows || previous.protocol == server.protocol)) {
             await importProfile(server.profile,server.name,'Резерв · ${server.source}',updateFilter:false);
             if (!allowed()) return false;
             activeServer=server;
             state=ConnectionState.connecting;
             connectionVerified=false; internetVerified=false; measuredBytesPerSecond=null;
-            connectionStage='Безразрывная замена Xray внутри действующего VPN';
+            connectionStage=Platform.isWindows ? 'Защищённое переключение Windows через WFP' : 'Нативная замена профиля внутри действующего VPN';
             _connectionEpoch++; _notify();
             if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
             try {
