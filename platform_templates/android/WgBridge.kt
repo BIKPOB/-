@@ -131,7 +131,8 @@ class WgController(private val context: Context,
         val token = ++reconfigureGeneration
         worker.execute {
             try {
-                val config = Config.parse(ByteArrayInputStream(profile.toByteArray(Charsets.UTF_8)))
+                val routedProfile = BypassApps.wireGuardProfile(profile, BypassApps.selected(context))
+                val config = Config.parse(ByteArrayInputStream(routedProfile.toByteArray(Charsets.UTF_8)))
                 val active = driver ?: throw IllegalStateException("WireGuard backend is unavailable")
                 active.reconfigure(config)
                 main.post {
