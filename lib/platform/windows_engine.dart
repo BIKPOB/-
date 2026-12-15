@@ -34,10 +34,10 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   Process? _xray;
   Process? _wfpGateProcess;
   StreamSubscription<String>? _wfpGateOutput;
-  bool _wfpGateActive = false, _switching = false;
+  bool _wfpGateActive = false, _wfpGateLost = false, _switching = false;
   VpnServer? _activeServer;
   Map<String, String> _preResolvedEndpoints = {};
-  @override bool get trafficGateActive => _wfpGateActive;
+  @override bool get trafficGateActive => _wfpGateActive || _wfpGateLost;
   bool _active = false, _stopping = false;
   int _epoch = 0;
   XraySessionLog _log = XraySessionLog();
@@ -78,6 +78,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   }
   Future<void> _installWfpGate() async {
     if (_wfpGateActive) return;
+    _wfpGateLost = false;
     final network = await _system('network');
     final index = network['physicalInterfaceIndex'];
     final rawIndices = network['physicalInterfaceIndices'];
@@ -112,8 +113,13 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     _wfpGateOutput = output;
     unawaited(process.exitCode.then((code) {
       if (identical(_wfpGateProcess, process)) {
+        final unexpectedExit = _wfpGateActive;
         _wfpGateProcess = null;
         _wfpGateActive = false;
+        if (unexpectedExit) {
+          _wfpGateLost = true;
+          _emit(ConnectionState.error, 'WFP gate unexpectedly exited ($code); direct traffic protection must be re-established');
+        }
       }
       if (!ready.isCompleted) ready.completeError(StateError('WFP gate failed ($code): ${error.toString()}'));
     }));
@@ -136,6 +142,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     final process = _wfpGateProcess;
     _wfpGateProcess = null;
     _wfpGateActive = false;
+    _wfpGateLost = false;
     if (process != null) {
       try {
         process.stdin.writeln('release');
@@ -210,8 +217,8 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     _switching = true;
     try {
       await disconnect();
-      if (_active || _stopping) throw StateError('Отключение прежнего туннеля не подтверждено');
-      if (!await _connectAndVerify(server)) throw StateError('Новый сервер не прошёл проверку HTTPS через VPN');
+      if (!_wfpGateActive || _active || _stopping) throw StateError('WFP gate or отключение прежнего туннеля не подтверждены');
+      if (!await _connectAndVerify(server) || !_wfpGateActive) throw StateError('Новый сервер или WFP gate не прошли проверку');
       _emit(ConnectionState.connected, 'Автопереключение подтверждено · WFP gate удерживается до финального допуска', httpsVerified: true);
     } catch (error) {
       var restored = false;
@@ -232,6 +239,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   }
 
   @override Future<void> releaseTrafficGate() async {
+    if (_wfpGateLost && !_wfpGateActive) await _installWfpGate();
     if (!_wfpGateActive) return;
     if (!_active || _stopping) throw StateError('WFP gate останется включённым до подтверждения VPN или отключения');
     final result = await probeHandoverTunnel(quick: true);
@@ -494,7 +502,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       _active = false;
       _activeServer = null;
       _emit(ConnectionState.disconnected, 'VPN отключён');
-      if (!_switching) await _removeWfpGate();
+      if (!_switching && (_wfpGateActive || _wfpGateLost)) await _removeWfpGate();
     } finally { _stopping = false; }
   }
   @override Future<NetworkContext> readNetwork() async => NetworkContext.fromMap(await _system('network'));
@@ -512,7 +520,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
   }
   @override Future<void> dispose() async {
     await stopCandidates();
-    if (_active || _wfpGateActive) await disconnect();
+    if (_active || _wfpGateActive || _wfpGateLost) await disconnect();
     await _events.close();
   }
 }
