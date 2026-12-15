@@ -3,7 +3,7 @@ import 'dart:io';
 
 /// Data-only rules. Remote values cannot add targets, keys or routing commands.
 class SelectionPolicy {
-  const SelectionPolicy({this.version=2,this.fastCandidates=48,this.deepCandidates=96,
+  const SelectionPolicy({this.version=3,this.fastCandidates=48,this.deepCandidates=96,
     this.fastSeconds=45,this.deepSeconds=100});
   final int version,fastCandidates,deepCandidates,fastSeconds,deepSeconds;
   static SelectionPolicy parse(String text) {
