@@ -43,7 +43,7 @@ a timeout was caused by filtering, stale credentials, or a specific transport.
 
 ## Local adaptive selection and background subscriptions
 
-Android JobScheduler refreshes the two fixed HTTPS subscriptions approximately
+Android JobScheduler refreshes the configured HTTPS source groups approximately
 every six hours with a network constraint and persistence across reboot. Android
 may defer jobs. Downloads have byte/time limits and do not follow redirects.
 Candidate downloads cannot overwrite the last foreground-validated snapshot;
@@ -61,8 +61,12 @@ no model API or profile credentials are sent to AI providers. Version-2 learning
 data remains readable; legacy neural weights are reset when upgrading to the
 new model. See docs/learning-model.md.
 
-The user starts selection explicitly. It probes up to 24 diverse candidates and
-tries up to six full connections sequentially, including available protocols.
+The user starts selection explicitly. The quick mode ranks up to 24 candidates,
+screens 12 in parallel on metered networks or 24 on unmetered networks, and keeps
+up to 12 full-tunnel fallbacks. Deep mode can screen 48 proxy profiles and retain
+up to 24 tunnel candidates, including WireGuard. Per-candidate DNS/HTTPS and
+engine timeouts remain unchanged; quick selection remains bounded to 15 seconds
+and deep selection to 12 minutes.
 It stops on verified HTTPS success; successful selection is not a speed benchmark
 or proof of a globally best server. Cancelling or leaving the foreground stops
 selection. A network-type change stops the run without training on that result.
@@ -138,3 +142,14 @@ Diagnostics distinguish an empty Xray file from nonempty logs without recognized
 errors and include per-socket protection counters. This removes two diagnostic
 blind spots; it does not establish why a specific public endpoint times out in
 Russia or prove its credentials are valid.
+
+
+## Restored source groups and expanded search
+
+The catalog keeps separate provenance groups for igareck RU Mobile whitelist,
+RU Mobile-150, RU VLESS, RU Shadowsocks, 0xRadikal verified, Au1rxx general
+subscription, NiREvil (VLESS/WireGuard as parsed), vair VLESS-alive, and
+barry-far VLESS/Shadowsocks. Source families are round-robined during candidate
+ordering; labels are not availability or trust claims. Android background
+refresh includes each feed and preserves the original six cache indices for
+installed users.
