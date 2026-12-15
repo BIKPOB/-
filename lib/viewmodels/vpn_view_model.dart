@@ -351,7 +351,7 @@ class VpnViewModel extends ChangeNotifier {
     final groups=<String,List<VpnServer>>{};
     for(final s in ranked) {
       final q=Uri.tryParse(s.profile)?.queryParameters;
-      final key='${s.protocol}|${q?['type']??"tcp"}|${q?['security']??"none"}';
+      final key='${s.source}|${s.protocol}|${q?['type']??"tcp"}|${q?['security']??"none"}';
       groups.putIfAbsent(key,()=>[]).add(s);
     }
     final result=<VpnServer>[];
@@ -992,7 +992,7 @@ class VpnViewModel extends ChangeNotifier {
         ...mixed.where((s)=>s.protocol=='wireguard'),
       ];
       var ordered = ConnectionStrategy.select(deep ? mixed : quickMix,
-        limit: deep ? 8 : 6, priority: priority);
+        limit: deep ? 48 : 24, priority: priority);
       if (!deep && adaptiveRankingEnabled) {
         // Proven tunnel checks outrank predictions, with two reserved slots.
         // A bounded UCB-like source estimator ranks other source/protocol
@@ -1030,7 +1030,7 @@ class VpnViewModel extends ChangeNotifier {
           resolveCache:_resolveCache,resolveScope:context.environmentKey);
         final proxyRanked=_transportDiversity(mixed.where((s)=>s.protocol!='wireguard').toList());
         final limit=quickFirstWins ? (context.metered != false ? CandidateLab.meteredHandshakeGroup : CandidateLab.handshakeGroup)
-            : _searchRecovery ? (deep ? 24 : 6) : min(6,_policy.deepCandidates);
+            : _searchRecovery ? (deep ? 48 : 12) : min(48,_policy.deepCandidates);
         final known=proxyRanked.where((s)=>_selector.recentSpeed(s,context)>=targetBytesPerSecond).toList()
           ..sort((a,b)=>_selector.recentSpeed(b,context).compareTo(_selector.recentSpeed(a,context)));
         final benchmark=(quickFirstWins || known.isEmpty)?null:known.first;
