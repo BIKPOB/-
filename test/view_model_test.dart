@@ -264,10 +264,16 @@ class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost, 
   @override Future<void> stopCandidates() async {}
 }
 mixin WindowsReserveHandover on ReserveEngine implements NativeHandoverHost, TrafficGateHost {
-  bool _gateActive = false;
+  bool _gateActive = false, _nativeCancelled = false;
   @override bool get trafficGateActive => _gateActive;
+  @override Future<void> disconnect() async {
+    _nativeCancelled = true;
+    await super.disconnect();
+  }
   @override Future<void> switchTunnel(VpnServer server) async {
+    _nativeCancelled = false;
     await beforeNativeSwitch();
+    if (_nativeCancelled) throw StateError('Native handover cancelled by user');
     if (disconnects < connects) disconnects++;
     connects++;
     chosen.add(server.host);
