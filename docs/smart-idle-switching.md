@@ -64,17 +64,21 @@ independently and are not paused by this work.
 
 Android and Windows already implement `TrafficSource` and the reserve
 candidate host. When Smart Idle is enabled on Android, a separate foreground
-service keeps the Flutter process and candidate workers alive while the
-Activity is backgrounded. It shows an ongoing notification with a stop action;
-unlike explicit AI search, idle monitoring does not hold a CPU wake lock.
-Windows continues observing the TUN interface while the window is minimized.
+service keeps the Flutter process alive while the Activity is backgrounded.
+It shows an ongoing notification with a stop action; unlike explicit AI search,
+idle monitoring does not hold a CPU wake lock. Android AmneziaWG/WireGuard TUN
+counters are now included in idle observation, but the Xray reserve engine is
+not used to replace an active Android AmneziaWG tunnel. Windows continues
+observing the TUN interface while the window is minimized.
 
 The current reserve candidate engine is Xray-based and supports VLESS and
 Shadowsocks. Android uses a TUN-preserving native Xray core swap for these
-protocols. WireGuard/AmneziaWG is monitored but cannot use that Xray swap; a
-native in-place WireGuard peer reconfiguration is a separate task. Windows
-continues observing traffic and preparing reserve candidates, but automatic
-idle handover is explicitly blocked in the view model until a WFP-backed
+protocols. Android AmneziaWG/WireGuard traffic is now observed for idle state,
+but cannot use that Xray swap; native in-place WireGuard peer reconfiguration
+is still required. On Windows, the independent Xray candidate process can now
+be bound to the physical interface while an AmneziaWG tunnel is active, so
+reserve candidates can be checked without stopping the active tunnel.
+Automatic Windows handover remains explicitly blocked until a WFP-backed
 transactional packet gate is implemented and validated. The Android
 retained-TUN mechanism is not claimed for Windows.
 
@@ -103,11 +107,12 @@ retained-TUN mechanism is not claimed for Windows.
    the previous profile. A failed recovery leaves the TUN gate closed until
    normal disconnect cleanup.
 
-The Android foreground keep-alive service is active only while Smart Idle is
-enabled on a supported Xray connection. It keeps the Flutter process and
-candidate workers alive when the Activity is backgrounded, shows a persistent
-notification with an explicit stop action, and does not hold a CPU wake lock
-during idle observation. Explicit AI searches retain their separate bounded
+The Android foreground keep-alive service is active while Smart Idle is
+enabled on a connected tunnel, including AmneziaWG traffic observation. It
+keeps the Flutter process alive when the Activity is backgrounded, shows a
+persistent notification with an explicit stop action, and does not hold a CPU
+wake lock during idle observation. Candidate preparation and in-place handover
+remain Xray-only. Explicit AI searches retain their separate bounded
 wake lock and time limit.
 
 ## Important handover limitation
