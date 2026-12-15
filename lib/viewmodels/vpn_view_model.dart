@@ -989,15 +989,17 @@ class VpnViewModel extends ChangeNotifier {
       if (skippedTcp > 0) autoAttemptReports.add('TCP: $skippedTcp адресов не ответили при повторной проверке; оставлены в резерве для проверки туннеля. Это не доказывает блокировку.');
       candidates.sort((a, b) => rank(a, b, latency));
       final mixed = [for (final tier in [1, 0, -1])
-        ...PublicCatalog.diverse(candidates.where((s) => priority(s) == tier).toList())];
+        ...ConnectionStrategy.select(
+          PublicCatalog.diverse(candidates.where((s) => priority(s) == tier).toList()),
+          limit: candidates.length,
+          priority: (_) => 0,
+        )];
       // A fast search should test more than one VLESS transport/source.
       // Real, recent HTTPS health still gets first priority.
-      final quickMix = [
-        ..._transportDiversity(mixed.where((s)=>s.protocol!='wireguard').toList()),
-        ...mixed.where((s)=>s.protocol=='wireguard'),
-      ];
+      final quickMix = ConnectionStrategy.select(
+        mixed, limit: mixed.length, priority: priority);
       var ordered = ConnectionStrategy.select(deep ? mixed : quickMix,
-        limit: deep ? 48 : 24, priority: priority);
+        limit: deep ? 96 : 48, priority: priority);
       if (!deep && adaptiveRankingEnabled) {
         // Proven tunnel checks outrank predictions, with two reserved slots.
         // A bounded UCB-like source estimator ranks other source/protocol
@@ -1033,9 +1035,9 @@ class VpnViewModel extends ChangeNotifier {
       if(engine is CandidateHost && (_searchRecovery || quickFirstWins || (deep && !ordered.any((s) => priority(s) == 1)))) {
         final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery,
           resolveCache:_resolveCache,resolveScope:context.environmentKey);
-        final proxyRanked=_transportDiversity(mixed.where((s)=>s.protocol!='wireguard').toList());
+        final proxyRanked=ConnectionStrategy.select(mixed.where((s)=>s.protocol!='wireguard').toList(), limit:mixed.length, priority:priority);
         final limit=quickFirstWins ? (context.metered != false ? CandidateLab.meteredHandshakeGroup : CandidateLab.handshakeGroup)
-            : _searchRecovery ? (deep ? 48 : 12) : min(48,_policy.deepCandidates);
+            : _searchRecovery ? (deep ? 64 : 16) : min(96,_policy.deepCandidates);
         final known=proxyRanked.where((s)=>_selector.recentSpeed(s,context)>=targetBytesPerSecond).toList()
           ..sort((a,b)=>_selector.recentSpeed(b,context).compareTo(_selector.recentSpeed(a,context)));
         final benchmark=(quickFirstWins || known.isEmpty)?null:known.first;
