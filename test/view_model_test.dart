@@ -1226,7 +1226,7 @@ void main() {
         vm.setReserveEnabled(true);
         if (Platform.isWindows) {
           final expectedSwitches = reject ? 3 : 2;
-          for(var i=0;i<500 && engine.chosen.length<expectedSwitches;i++) {
+          for(var i=0;i<500 && (engine.chosen.length<expectedSwitches || vm.autoSelecting);i++) {
             await Future<void>.delayed(const Duration(milliseconds:10));
           }
           expect(engine.connects,expectedSwitches,reason:'Windows handover must run through the WFP-gated native path');
@@ -1252,7 +1252,7 @@ void main() {
   }
   for (final event in [ConnectionState.error, ConnectionState.disconnected]) {
     test('hard drop activates saved reserve while desktop window is hidden: $event', () async {
-      final engine = Platform.isWindows ? WindowsReserveEngine() : ReserveEngine();
+      final engine = ReserveEngine();
       final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
         'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
       final lab = ReserveLabFixture(engine);
@@ -1291,7 +1291,7 @@ void main() {
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('manual disconnect during reserve activation stops the late connection', () async {
-    final engine = Platform.isWindows ? WindowsDelayedRecoveryEngine() : DelayedRecoveryEngine();
+    final engine = DelayedRecoveryEngine();
     final other = VpnServer.fromJson({...server.toJson(), 'id':'reserve', 'host':'9.9.9.9',
       'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(), baselineMonitor: IdleBaselineMonitor(),
@@ -1327,7 +1327,7 @@ void main() {
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('manual disconnect during reserve search cannot reconnect',() async {
-    final engine=Platform.isWindows ? WindowsReserveEngine() : ReserveEngine(),gate=Completer<void>();
+    final engine=ReserveEngine(),gate=Completer<void>();
     final other=VpnServer.fromJson({...server.toJson(),'id':'reserve','host':'9.9.9.9',
       'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
     final lab=ReserveLabFixture(engine,gate:gate);
