@@ -1482,7 +1482,14 @@ class VpnViewModel extends ChangeNotifier {
           reward: .2 + .8 * (speed / (speed + targetBytesPerSecond)));
       reserveStatus = 'WireGuard/AWG переключён · HTTPS подтверждён · ${(speed * 8 / 1000000).toStringAsFixed(1)} Мбит/с';
     } catch (error) {
-      if (!candidateProved) _handoverPolicy.failed(candidate.profile, _reserveNow());
+      if (!candidateProved && reserveEnabled && !_disposed) {
+        try {
+          final currentNetwork = await _network();
+          if (context.sameConnection(currentNetwork)) {
+            _handoverPolicy.failed(candidate.profile, _reserveNow());
+          }
+        } catch (_) {}
+      }
       reserveStatus = 'Новый WireGuard/AWG peer не прошёл проверку · возвращаем прежний';
       _notify();
       try {
