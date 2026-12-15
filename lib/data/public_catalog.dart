@@ -133,8 +133,8 @@ class PublicCatalog {
     if (sourceName == 'igareck RU VLESS') return 'igareck · VLESS';
     if (sourceName == 'igareck RU Shadowsocks') return 'igareck · Shadowsocks';
     if (sourceName == '0xRadikal/Free-v2ray-Configs verified') return '0xRadikal · verified feed';
-    if (sourceName == source) return 'Au1rxx · general subscription';
-    if (sourceName == 'NiREvil/vless') {
+    if (sourceName == source || sourceName == 'assets/public-proxies.txt') return 'Au1rxx · general subscription';
+    if (sourceName == 'NiREvil/vless' || sourceName == 'assets/public-wireguard.txt') {
       return server.protocol == 'wireguard' ? 'NiREvil · WireGuard' : 'NiREvil · VLESS';
     }
     if (sourceName == 'vair/VLESS alive') return 'vair · VLESS alive';
@@ -198,7 +198,9 @@ class PublicCatalog {
     final assetParts = await Future.wait([recoveryAsset, 'assets/public-proxies.txt', 'assets/public-wireguard.txt'].map((asset) async {
       try {
         return (await parseAsync(await rootBundle.loadString(asset), bundled: true,
-          sourceName: asset == recoveryAsset ? recoverySource : asset)).servers;
+          sourceName: asset == recoveryAsset ? recoverySource
+            : asset == 'assets/public-proxies.txt' ? source
+            : 'NiREvil/vless')).servers;
       } catch (_) { return <VpnServer>[]; }
     }));
     for (final part in assetParts) { result.addAll(part); }
