@@ -50,16 +50,18 @@ Candidate downloads cannot overwrite the last foreground-validated snapshot;
 Dart validates any candidate before use and falls back to the validated snapshot
 and then packaged assets. Background jobs never change a running VPN.
 
-The optional on-device selector uses a compact online logistic-regression
-model over hashed sparse server properties (SNI, security, port, subnet, source,
-country), crossed with the network class, plus latency, exact-profile history
-and radio context. It learns only from confirmed connection outcomes with a
-measured-quality reward; TCP reachability alone is not a positive VPN sample.
-The model is local, initially untrained, and is not an LLM or a generative AI
-service. Its weights contain hashed feature indices rather than profile text;
-no model API or profile credentials are sent to AI providers. Version-2 learning
-data remains readable; legacy neural weights are reset when upgrading to the
-new model. See docs/learning-model.md.
+The optional on-device selector uses a compact neural network with a
+hashed sparse input, an 8-unit tanh hidden layer, and a sigmoid quality output.
+Features include server properties (SNI, security, port, subnet, source,
+country), crossed with network class, plus latency, exact-profile history and
+radio context. It learns online with back-propagation and AdaGrad only from
+confirmed connection outcomes with a measured-quality reward; TCP reachability
+alone is not a positive VPN sample. The model is local, initially untrained,
+and is not an LLM or a generative AI service. Its weights contain hashed
+feature indices rather than profile text; no model API or profile credentials
+are sent to AI providers. Version-2 and version-3 learning data remain readable;
+legacy weights from incompatible models are reset when upgrading. See
+docs/learning-model.md.
 
 The user starts selection explicitly. The quick mode ranks up to 24 candidates,
 screens 12 in parallel on metered networks or 24 on unmetered networks, and keeps
