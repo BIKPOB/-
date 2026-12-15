@@ -2,6 +2,9 @@ name: Quiet VPN Actions cleanup
 # Only completed workflow runs are eligible. Keep the newest eight per workflow.
 # Releases, tags, branches, source files, and in-progress runs are never touched.
 on:
+  # Run once when this retention policy is introduced or deliberately changed.
+  push:
+    paths: ['.github/workflows/cleanup-history.yml']
   workflow_dispatch:
     inputs:
       dry_run:
