@@ -169,8 +169,8 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     if (server.protocol == 'wireguard' && _bypassSites.isNotEmpty) {
       throw StateError('Очистите исключения сайтов перед переключением на WireGuard');
     }
-    _switching = true;
     await _installWfpGate();
+    _switching = true;
     try {
       await disconnect();
       if (_active || _stopping) throw StateError('Отключение прежнего туннеля не подтверждено');
@@ -443,5 +443,8 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     if (info['ready'] != true && !_stopping) _emit(ConnectionState.error, 'Интерфейс VPN пропал');
   }
   @override Future<void> dispose() async {
-    await stopCandidates(); if (_active) await disconnect(); await _events.close(); }
+    await stopCandidates();
+    if (_active || _wfpGateActive) await disconnect();
+    await _events.close();
+  }
 }
