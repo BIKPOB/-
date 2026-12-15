@@ -133,18 +133,18 @@ class NeuralModel {
 
   /// Reject malformed, non-finite, or oversized persisted weights.
   static NeuralModel? fromJson(Object? json) {
-    if (json is! Map) return null;
+    if (json is! Map) { return null; }
     final hidden = json['hidden'], output = json['output'];
     final bias = json['bias'], outputBias = json['outputBias'];
     if (hidden is! List || hidden.length != hiddenUnits ||
         output is! List || output.length != hiddenUnits ||
         bias is! List || bias.length != hiddenUnits ||
-        outputBias is! List || outputBias.length != 2) return null;
+        outputBias is! List || outputBias.length != 2) { return null; }
 
     final model = NeuralModel();
     for (var unit = 0; unit < hiddenUnits; unit++) {
       final rows = hidden[unit];
-      if (rows is! Map || rows.length > buckets - 1) return null;
+      if (rows is! Map || rows.length > buckets - 1) { return null; }
       for (final entry in rows.entries) {
         final feature = entry.key is String ? int.tryParse(entry.key as String) : null;
         final pair = entry.value;
@@ -152,21 +152,21 @@ class NeuralModel {
             pair is! List || pair.length != 2 ||
             pair[0] is! num || pair[1] is! num ||
             !(pair[0] as num).isFinite || !(pair[1] as num).isFinite ||
-            (pair[1] as num) < 0) return null;
+            (pair[1] as num) < 0) { return null; }
         model._hidden[unit][feature] = (pair[0] as num).toDouble();
         model._hiddenSquares[unit][feature] = (pair[1] as num).toDouble();
       }
       final out = output[unit], b = bias[unit];
-      if (out is! List || out.length != 2 || b is! List || b.length != 2) return null;
-      if ([...out, ...b].any((v) => v is! num || !v.isFinite)) return null;
-      if (out[1] < 0 || b[1] < 0) return null;
+      if (out is! List || out.length != 2 || b is! List || b.length != 2) { return null; }
+      if ([...out, ...b].any((v) => v is! num || !v.isFinite)) { return null; }
+      if (out[1] < 0 || b[1] < 0) { return null; }
       model._output[unit] = (out[0] as num).toDouble();
       model._outputSquares[unit] = (out[1] as num).toDouble();
       model._bias[unit] = (b[0] as num).toDouble();
       model._biasSquares[unit] = (b[1] as num).toDouble();
     }
     if (outputBias.any((v) => v is! num || !v.isFinite) ||
-        outputBias[1] < 0) return null;
+        outputBias[1] < 0) { return null; }
     model._outputBias = (outputBias[0] as num).toDouble();
     model._outputBiasSquares = (outputBias[1] as num).toDouble();
     return model;
