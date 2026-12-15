@@ -1398,19 +1398,21 @@ class VpnViewModel extends ChangeNotifier {
     reserveStatus = 'Проверка WireGuard/AWG через действующий VPN · ${candidate.source}';
     _notify();
 
-    Future<bool> waitForVerified() async {
+    Future<bool> waitForVerified({bool restoring = false}) async {
       final watch = Stopwatch()..start();
-      while (live() && watch.elapsed < const Duration(seconds: 25) &&
+      while (!_disposed && (restoring || live()) &&
+          watch.elapsed < const Duration(seconds: 25) &&
           (state != ConnectionState.connected || !internetVerified)) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
-      return live() && state == ConnectionState.connected && internetVerified;
+      return !_disposed && (restoring || live()) &&
+          state == ConnectionState.connected && internetVerified;
     }
 
     Future<void> restorePrevious() async {
       await importProfile(previous.profile, previous.name,
           'Восстановление · ${previous.source}', updateFilter: false);
-      if (!live()) throw StateError('Восстановление отменено');
+      if (_disposed) throw StateError('Приложение закрывается');
       activeServer = previous;
       state = ConnectionState.connecting;
       connectionVerified = false;
@@ -1421,7 +1423,7 @@ class VpnViewModel extends ChangeNotifier {
       _notify();
       if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
       await host.switchTunnel(previous);
-      if (!await waitForVerified()) {
+      if (!await waitForVerified(restoring: true)) {
         throw StateError('Предыдущий WireGuard/AWG peer не подтвердил HTTPS после отката');
       }
     }
@@ -1449,9 +1451,14 @@ class VpnViewModel extends ChangeNotifier {
       final speed = (measured['bytesPerSecond'] as num?)?.toInt() ?? 0;
       final latency = (measured['latencyMs'] as num?)?.toInt() ??
           (measured['delay'] as num?)?.toInt();
-      candidateProved = measured['httpsVerified'] == true && speed > 0;
-      if (!candidateProved) {
+      candidateProved = (measured['delay'] as num? ?? -1) >= 0 || measured['httpsVerified'] == true;
+      if (!candidateProved || speed <= 0) {
         throw StateError('Новый peer не подтвердил HTTPS и реальную скорость');
+      }
+      if (!live()) {
+        reserveStatus = 'Поиск резерва отменён · возвращаем прежний peer';
+        await restorePrevious();
+        return;
       }
       final now = _reserveNow();
       if (!_handoverPolicy.canSwitchIdle(profile: candidate.profile,
