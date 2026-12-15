@@ -1569,7 +1569,7 @@ class VpnViewModel extends ChangeNotifier {
             return _selector.experienceScore(b,context,now:rankAt)
                 .compareTo(_selector.experienceScore(a,context,now:rankAt));
           });
-        if (activeProtocol == 'wireguard' || Platform.isWindows) {
+        if (activeProtocol == 'wireguard' || (Platform.isWindows && engine is NativeHandoverHost)) {
           await _tryNativeReserve(candidates, context, currentSpeed, live);
           return;
         }
