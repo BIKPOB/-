@@ -143,20 +143,20 @@ jobs:
             printf '\n[Android CI](https://github.com/%s/actions/runs/%s) · [Windows CI](https://github.com/%s/actions/runs/%s)\n' "$GH_REPO" "$ANDROID_RUN" "$GH_REPO" "$WINDOWS_RUN" >> version-notes.md
             mv version-notes.md notes.md
           fi
-      - name: Publish immutable versioned release
+      - name: Record exact verified source commit
         if: steps.builds.outputs.ready == 'true'
         run: |
-          # Public tag lookup avoids the repository-wide releases-list API,
-          # which can return 403 for installation tokens in this repository.
+          printf '\nПроверенные Android и Windows файлы собраны из коммита: `%s` (см. SOURCE_COMMIT.txt).\n' "$SOURCE_SHA" >> notes.md
+      - name: Publish or refresh versioned release assets
+        if: steps.builds.outputs.ready == 'true'
+        run: |
+          # Existing tags may point to an earlier incomplete release.
+          # Replace assets only after same-SHA Android and Windows CI succeeds
+          # and all downloaded binaries and checksums have been verified.
           if curl --silent --show-error --fail --location \
               "https://api.github.com/repos/$GH_REPO/releases/tags/$RELEASE_TAG" >/dev/null; then
-            echo 'Release already exists; leaving it unchanged.'
+            gh release upload "$RELEASE_TAG" release/* --clobber
+            gh release edit "$RELEASE_TAG" --title "Quiet VPN $RELEASE_TAG — Android и Windows" --notes-file notes.md
           else
-            # GitHub's workflow token cannot create releases targeting an older
-            # commit when workflow files have changed on main since that commit.
-            # Tag current HEAD; SOURCE_COMMIT.txt preserves the exact verified
-            # Android/Windows binary source commit and notes link the CI runs.
-            echo '' >> notes.md
-            echo "Тег указывает на текущую ревизию репозитория (включая CI-конфигурацию). Исходники обоих проверенных установщиков: \`$SOURCE_SHA\` — см. SOURCE_COMMIT.txt." >> notes.md
             gh release create "$RELEASE_TAG" release/* --target "$GITHUB_SHA" --title "Quiet VPN $RELEASE_TAG — Android и Windows" --notes-file notes.md
           fi
