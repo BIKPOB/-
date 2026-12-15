@@ -178,6 +178,15 @@ class CandidateLab {
       // configuration is retried individually so one bad profile cannot veto peers.
       Future<void> group(List<VpnServer> servers) async {
         if(!live() || !await validRoute()) return;
+        // CandidateConfig deliberately caps one Xray instance at twelve inbounds.
+        // Split before marking progress, otherwise cancellation in the first half
+        // would incorrectly rotate past candidates that never reached the core.
+        if(servers.length>12) {
+          final middle=servers.length~/2;
+          await group(servers.sublist(0,middle));
+          if(live()) await group(servers.sublist(middle));
+          return;
+        }
         await onAttempt?.call(servers);
         if(!live()) return;
         update('Разрешение адресов: ${servers.length} кандидата');
@@ -208,8 +217,7 @@ class CandidateLab {
           await _stop();
           if(e is TimeoutException) throw StateError('Проверочный Xray не ответил вовремя; запуск VPN отменён');
           if(servers.length>1) {
-            // Halve instead of retrying one by one: one native-level rejection
-            // then costs about log2(n) starts instead of n.
+            // A native rejection can still be isolated by halving the batch.
             final middle=servers.length~/2;
             if(live()) await group(servers.sublist(0,middle));
             if(live()) await group(servers.sublist(middle));
