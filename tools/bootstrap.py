@@ -68,7 +68,7 @@ if (quietSigningPropertiesFile.exists()) {
     text = text.replace('android {', 'android {\n    packaging { jniLibs { useLegacyPackaging = true } }', 1)
     text += '\ndependencies {\n    implementation(files("libs/amneziawg-tunnel.aar"))\n    implementation("androidx.core:core-ktx:1.13.1")\n    implementation("androidx.collection:collection:1.4.0")\n    implementation("androidx.annotation:annotation:1.9.1")\n}\n'
     text = text.replace('defaultConfig {', 'defaultConfig {\n        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }', 1)
-    text = text.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false')
+    text = text.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = if (quietSigningPropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false')
     build.write_text(text)
     settings = ROOT/'android/settings.gradle.kts'
     import re
