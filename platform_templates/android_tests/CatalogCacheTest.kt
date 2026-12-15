@@ -19,6 +19,16 @@ class CatalogCacheTest {
         val other = CatalogCache.sources.getValue("NiREvil/vless")
         assertEquals(listOf(other), CatalogCache.addresses(other))
     }
+    @Test fun originalCacheOrdinalsRemainStable() {
+        assertEquals(listOf(
+            "Au1rxx/free-vpn-subscriptions",
+            "NiREvil/vless",
+            "0xRadikal/Free-v2ray-Configs verified",
+            "igareck RU VLESS",
+            "igareck RU Shadowsocks",
+            "igareck RU Mobile-150"
+        ), CatalogCache.sources.keys.take(6))
+    }
     @Test fun allRestoredSourceGroupsAreScheduledForBackgroundRefresh() {
         assertTrue(CatalogCache.sources.containsKey("igareck RU Mobile whitelist"))
         assertTrue(CatalogCache.sources.containsKey("igareck RU Mobile-150"))
