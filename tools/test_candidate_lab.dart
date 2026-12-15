@@ -97,11 +97,13 @@ Future<void> stalledTlsRegression() async {
     final host=StalledProxyHost(acknowledge:acknowledge);
     final reports=<CandidateResult>[],statuses=<String>[];
     final results=await CandidateLab(host,probe:ShortDeadlineProbe()).run(
-      [for(var i=1;i<=12;i++) fixture(i)],deep:false,metered:true,
+      // Thirteen candidates force the 12-inbound core cap to split into two
+      // groups, exercising both stalled-TLS cleanup and forward progress.
+      [for(var i=1;i<=13;i++) fixture(i)],deep:false,metered:true,
       routeValid:() async=>true,status:statuses.add,onResult:reports.add)
       .timeout(const Duration(seconds:5));
-    check(results.length==12 && results.every((r)=>!r.usable),'Stalled CONNECT/TLS skipped candidates');
-    check(reports.length==12 && statuses.where((s)=>s.startsWith('Параллельная')).length==2,
+    check(results.length==13 && results.every((r)=>!r.usable),'Stalled CONNECT/TLS skipped candidates');
+    check(reports.length==13 && statuses.where((s)=>s.startsWith('Параллельная')).length==2,
       'No live results or no advancement to the next group');
     check(host.listeners.isEmpty && host.peers.isEmpty,'Stalled proxy resources survived cleanup');
   }
