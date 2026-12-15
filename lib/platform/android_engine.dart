@@ -29,7 +29,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   String _active = 'wireguard', _xrayState = 'DISCONNECTED';
   TrafficCounters? _counters;
   bool _stopping = false, _checking = false, _verified = false, _disposed = false,
-      _starting = false, _quickProbe = false;
+      _starting = false, _quickProbe = false, _xrayConnectingSeen = false;
   bool _handoverGateActive = false;
   String? _pendingNormalConfig;
   String? _pendingGateConfig;
@@ -80,14 +80,22 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
   void _proxyEvent() {
     if (_handoverGateActive) return;
     if (_xrayState == 'CONNECTED') {
+      _xrayConnectingSeen = true;
       _starting = false;
       if (_verified) return;
       if (!_checking) unawaited(_verifyProxy());
     } else if (_xrayState == 'CONNECTING') {
+      _xrayConnectingSeen = true;
       _emit(ConnectionState.connecting, 'Запуск Xray');
-    } else if (_xrayState == 'DISCONNECTED' && !_starting) {
+    } else if (_xrayState == 'DISCONNECTED') {
+      // Ignore a stale DISCONNECTED tick that can arrive immediately after
+      // startV2Ray is requested. Once CONNECTING was observed, DISCONNECTED
+      // is a real startup failure and must release the auto-search queue.
+      if (_starting && !_xrayConnectingSeen) return;
+      _starting = false;
+      _xrayConnectingSeen = false;
       _epoch++; _verified = false;
-      _emit(ConnectionState.disconnected);
+      _emit(ConnectionState.disconnected, 'Xray завершил запуск без подключения');
     }
   }
   Future<void> _verifyProxy() async {
@@ -388,6 +396,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     await stopCandidates();
     if (token != _epoch || _stopping) return;
     _verified = false; _counters = null; _active = server.protocol; _starting = true;
+    _xrayConnectingSeen = false;
     await Permission.notification.request();
     if (token != _epoch || _stopping) return;
     if (_active == 'wireguard') {
@@ -410,7 +419,7 @@ class AndroidEngine implements VpnEngine, TrafficSource, ReserveCandidateHost,
     if (token != _epoch) await _xray.invokeMethod<void>('stopV2Ray');
   }
   @override Future<void> disconnect() async {
-    _stopping = true; _starting = false; _handoverGateActive = false; _pendingNormalConfig = null; _pendingGateConfig = null; _pendingHandoverArgs = null; _epoch++; _verified = false;
+    _stopping = true; _starting = false; _xrayConnectingSeen = false; _handoverGateActive = false; _pendingNormalConfig = null; _pendingGateConfig = null; _pendingHandoverArgs = null; _epoch++; _verified = false;
     try {
       // Do not let an unrelated candidate-lab shutdown or stalled diagnostic
       // RPC block the actual system VPN stop button.
