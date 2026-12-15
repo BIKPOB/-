@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/data/public_catalog.dart';
+import 'package:quiet_vpn/core/models.dart';
 const uuid = '12345678-1234-1234-1234-123456789abc';
 void main() {
   test('bundled recovery feed retains only valid supported candidates, never ping proofs', () {
@@ -131,4 +132,36 @@ void main() {
     // ignore: avoid_print
     print('Bundled compatible: VLESS=${result.servers.where((s) => s.protocol == 'vless').length}, SS=${result.servers.where((s) => s.protocol == 'shadowsocks').length}');
   });
+
+  test('restored source families remain in the local discovery catalogue', () {
+    final names = [
+      'igareck RU Mobile-150', 'igareck RU VLESS', 'igareck RU Shadowsocks',
+      '0xRadikal/Free-v2ray-Configs verified', PublicCatalog.source,
+      'NiREvil/vless', 'vair/VLESS alive', 'barry-far/VLESS',
+      'barry-far/Shadowsocks',
+    ];
+    expect(PublicCatalog.additionalSources.keys, containsAll([
+      'vair/VLESS alive', 'barry-far/VLESS', 'barry-far/Shadowsocks',
+    ]));
+    final groups = [
+      'RU Mobile whitelist', 'igareck · VLESS', 'igareck · Shadowsocks',
+      '0xRadikal · verified feed', 'Au1rxx · general subscription',
+      'NiREvil · VLESS', 'NiREvil · WireGuard',
+      'vair · VLESS alive', 'barry-far · VLESS', 'barry-far · Shadowsocks',
+    ];
+    expect(groups, containsAll([
+      PublicCatalog.sourceGroup(VpnServer(id:'wg',name:'WG',country:'x',countryCode:'x',
+        host:'node.example',port:51820,transport:'udp',profile:'[Interface]',source:'NiREvil/vless',protocol:'wireguard')),
+      PublicCatalog.sourceGroup(VpnServer(id:'v',name:'V',country:'x',countryCode:'x',
+        host:'node.example',port:443,transport:'tcp',profile:'vless://$uuid@node.example:443',source:'igareck RU VLESS',protocol:'vless')),
+    ]));
+    expect(names, contains(PublicCatalog.source));
+    expect(PublicCatalog.sourceGroup(VpnServer(id:'bundled-ss',name:'SS',country:'x',countryCode:'x',
+      host:'node.example',port:443,transport:'tcp',profile:'ss://secret@node.example:443',
+      source:'assets/public-proxies.txt',protocol:'shadowsocks')), 'Au1rxx · general subscription');
+    expect(PublicCatalog.sourceGroup(VpnServer(id:'bundled-wg',name:'WG',country:'x',countryCode:'x',
+      host:'node.example',port:51820,transport:'udp',profile:'[Interface]',
+      source:'assets/public-wireguard.txt',protocol:'wireguard')), 'NiREvil · WireGuard');
+  });
+
 }

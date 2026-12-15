@@ -58,11 +58,11 @@ class _RaceFailure implements Exception {
 String _kind(Object error) => error is _RaceFailure ? error.kinds.join('/') : '${error.runtimeType}';
 
 /// Handshakes (a few bytes each) run for a whole group at once through one core;
-/// twelve per group, six on metered networks. Speed transfers stay strictly
-/// sequential, so a server is never graded against traffic from the others.
+/// Thirty-two per group, sixteen on metered networks. Speed transfers stay
+/// strictly sequential, so a server is never graded against traffic from others.
 class CandidateLab {
   CandidateLab(this.host, {NetworkAnalyzer? probe, this.recovery = false, this.resolveCache, this.resolveScope = ''}) : _probe=probe??NetworkAnalyzer();
-  static const handshakeGroup = 12, meteredHandshakeGroup = 6;
+  static const handshakeGroup = 32, meteredHandshakeGroup = 16;
   /// After the first candidate passes in first-wins mode, others get this long to
   /// answer too, so the tunnel queue starts with a few verified servers, not one.
   static const firstWinsGrace = Duration(milliseconds:800);
@@ -74,20 +74,35 @@ class CandidateLab {
   final NetworkAnalyzer _probe;
   int _epoch=0;
   Future<void>? _pending;
-  Future<int> _raceHttps(int port, Duration timeout) async {
+  /// Quick mode checks a small, diverse HTTPS control set in parallel. This
+  /// helps distinguish a dead proxy from a network that permits only a subset
+  /// of destinations. It is a compatibility probe, not a way to tunnel through
+  /// an allowlist: the VPN endpoint itself must still be reachable.
+  static const quickControlUrls = <String>[
+    'https://www.gstatic.com/generate_204',
+    'https://cp.cloudflare.com/generate_204',
+    'https://www.google.com/generate_204',
+    'https://www.apple.com/library/test/success.html',
+  ];
+
+  Future<int> _raceHttps(int port, Duration timeout, {bool expanded = false}) async {
     final result=Completer<int>();
     final kinds=<String>[];
-    for (final address in [
-      'https://www.gstatic.com/generate_204',
-      'https://cp.cloudflare.com/generate_204',
-    ]) {
+    final addresses = expanded
+        ? quickControlUrls
+        : quickControlUrls.take(2);
+    for (final address in addresses) {
       unawaited(() async {
         try {
           final latency=await _probe.https(Uri.parse(address),proxyPort:port,timeout:timeout);
           if (!result.isCompleted) result.complete(latency);
         } catch (e) {
           kinds.add('${e.runtimeType}');
-          if (kinds.length == 2 && !result.isCompleted) result.completeError(_RaceFailure(kinds));
+          // The expanded race has four independent controls. Do not declare
+          // failure after only the first two: later destinations may be reachable.
+          if (kinds.length == addresses.length && !result.isCompleted) {
+            result.completeError(_RaceFailure(kinds));
+          }
         }
       }());
     }
@@ -147,7 +162,9 @@ class CandidateLab {
     try {
       if(!await validRoute()) throw StateError('Маршрут изменился до проверки');
       final pool=candidates.where((s)=>s.protocol!='wireguard').take(deep?policy.deepCandidates:policy.fastCandidates).toList();
-      final groupSize=metered ? meteredHandshakeGroup : handshakeGroup;
+      // Recovery is a latency-only health sweep: keep its first batch small,
+      // so a successful batch stops the sweep without probing an oversized queue.
+      final groupSize=recovery ? 6 : healthOnly ? (metered ? 6 : 12) : (metered ? meteredHandshakeGroup : handshakeGroup);
       final timeout=recovery ? const Duration(seconds:3) : analysis?.candidateTimeout??const Duration(seconds:6);
       final rounds=deep || analysis?.extraSpeedSample==true?3:2;
       var speedTests=0, qualified=0;
@@ -161,6 +178,15 @@ class CandidateLab {
       // configuration is retried individually so one bad profile cannot veto peers.
       Future<void> group(List<VpnServer> servers) async {
         if(!live() || !await validRoute()) return;
+        // CandidateConfig deliberately caps one Xray instance at twelve inbounds.
+        // Split before marking progress, otherwise cancellation in the first half
+        // would incorrectly rotate past candidates that never reached the core.
+        if(servers.length>12) {
+          final middle=servers.length~/2;
+          await group(servers.sublist(0,middle));
+          if(live()) await group(servers.sublist(middle));
+          return;
+        }
         await onAttempt?.call(servers);
         if(!live()) return;
         update('Разрешение адресов: ${servers.length} кандидата');
@@ -191,8 +217,7 @@ class CandidateLab {
           await _stop();
           if(e is TimeoutException) throw StateError('Проверочный Xray не ответил вовремя; запуск VPN отменён');
           if(servers.length>1) {
-            // Halve instead of retrying one by one: one native-level rejection
-            // then costs about log2(n) starts instead of n.
+            // A native rejection can still be isolated by halving the batch.
             final middle=servers.length~/2;
             if(live()) await group(servers.sublist(0,middle));
             if(live()) await group(servers.sublist(middle));
@@ -213,7 +238,7 @@ class CandidateLab {
               // not via the application's direct resolver. Both independent controls
               // race: a dead server no longer waits out one timeout before the second.
               final latency = recovery || !healthOnly
-                  ? await _raceHttps(e.port,timeout)
+                  ? await _raceHttps(e.port,timeout,expanded:fastFirst)
                   : await _sequentialHttps(e.port,timeout);
               if(live() && accepting) {
                 if (healthOnly) { record(CandidateResult(e.server,latency,[],null)); }

@@ -1,24 +1,57 @@
 import 'models.dart';
 
-/// Prefer proven routes, then encrypted VLESS transports. A TCP response is
-/// ordering evidence only; it never confirms a working VPN.
+/// Search protocol groups in the historical order. Proxy health is not tunnel
+/// proof, so it must not push Shadowsocks/VLESS ahead of WireGuard.
 class ConnectionStrategy {
+  static const quickTunnelLimit = 16;
+  static const deepTunnelLimit = 32;
+
   static String profileKey(VpnServer server) => server.protocol == 'wireguard'
       ? server.profile.trim()
       : server.profile.split('#').first;
 
+  static List<VpnServer> _ordered(List<VpnServer> candidates,
+      int Function(VpnServer) priority, {
+      Set<String> preferred = const {}, Set<String> screened = const {},
+      int? limit}) {
+    final seen = <String>{};
+    final result = <VpnServer>[];
+    for (final tier in [1, 0, -1]) {
+      for (final protocol in ['wireguard', 'shadowsocks', 'vless']) {
+        final group = candidates.where((s) =>
+          priority(s) == tier && s.protocol == protocol).toList();
+        for (final s in group.where((s) => preferred.contains(profileKey(s)))) {
+          if (seen.add(profileKey(s))) result.add(s);
+        }
+        for (final s in group.where((s) =>
+          !preferred.contains(profileKey(s)) && !screened.contains(profileKey(s)))) {
+          if (seen.add(profileKey(s))) result.add(s);
+        }
+        for (final s in group.where((s) => screened.contains(profileKey(s)))) {
+          if (seen.add(profileKey(s))) result.add(s);
+        }
+      }
+      // Preserve any future supported protocol rather than silently dropping it.
+      final other = candidates.where((s) =>
+        priority(s) == tier &&
+        !const ['wireguard', 'shadowsocks', 'vless'].contains(s.protocol));
+      for (final s in other) {
+        if (seen.add(profileKey(s))) result.add(s);
+      }
+    }
+    return limit == null ? result : result.take(limit).toList();
+  }
+
   /// Proxy screening is evidence for ordering, not a veto on tunnel attempts.
-  /// Fill the deep queue even when screening found zero or one usable proxy.
+  /// A proxy success is only a control-channel result, never proof of a VPN tunnel.
   static List<VpnServer> tunnelQueue(List<VpnServer> verified,
       List<VpnServer> ranked, {required bool deep,
       required int Function(VpnServer) priority, Set<String> screened = const {}}) {
-    final seen = <String>{};
-    final fallback = select(ranked, limit: ranked.length, priority: priority);
-    return [...verified,
-        ...fallback.where((s) => !screened.contains(profileKey(s))),
-        ...fallback.where((s) => screened.contains(profileKey(s)))]
-        .where((s) => seen.add(profileKey(s)))
-        .take(deep ? 8 : 6).toList();
+    final combined = <VpnServer>[...verified, ...ranked];
+    return _ordered(combined, priority,
+      preferred: verified.map(profileKey).toSet(),
+      screened: screened,
+      limit: deep ? deepTunnelLimit : quickTunnelLimit);
   }
 
   static bool protectedVless(VpnServer server) {
@@ -26,27 +59,8 @@ class ConnectionStrategy {
     final security = Uri.tryParse(server.profile)?.queryParameters['security'];
     return security == 'tls' || security == 'reality';
   }
+
   static List<VpnServer> select(List<VpnServer> ranked, {
     required int limit, required int Function(VpnServer) priority,
-  }) {
-    final result = <VpnServer>[];
-    for (final tier in [1, 0, -1]) {
-      final group = ranked.where((s) => priority(s) == tier).toList();
-      if (tier == 1) {
-        result.addAll(group.take(limit - result.length));
-      } else {
-        final protected = group.where(protectedVless).toList();
-        final alternatives = group.where((s) => !protectedVless(s)).toList();
-        var p = 0, a = 0;
-        while (result.length < limit && (p < protected.length || a < alternatives.length)) {
-          for (var i = 0; i < 2 && p < protected.length && result.length < limit; i++) {
-            result.add(protected[p++]);
-          }
-          if (a < alternatives.length && result.length < limit) result.add(alternatives[a++]);
-        }
-      }
-      if (result.length >= limit) break;
-    }
-    return result;
-  }
+  }) => _ordered(ranked, priority, limit: limit);
 }

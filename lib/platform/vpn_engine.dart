@@ -6,6 +6,23 @@ abstract interface class QuickProbeSupport {
   void setQuickProbe(bool enabled);
 }
 
+/// Replaces an Xray outbound without closing the platform VPN/TUN interface.
+abstract interface class NativeHandoverHost {
+  Future<void> switchTunnel(VpnServer server);
+}
+
+/// Keeps the Android Flutter process alive while Smart Idle is enabled.
+abstract interface class SmartIdleControlHost {
+  Future<void> setSmartIdleMonitoring(bool enabled);
+  Stream<void> get smartIdleStopRequests;
+}
+
+/// Holds ordinary TUN traffic until a resume-time HTTPS probe succeeds.
+abstract interface class TrafficGateHost {
+  bool get trafficGateActive;
+  Future<void> releaseTrafficGate();
+}
+
 /// Keeps explicitly requested VPN search active across Android screen lock.
 abstract interface class SearchSessionHost {
   Future<void> beginSearchSession({required bool deep});

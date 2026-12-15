@@ -4,10 +4,13 @@ import 'package:crypto/crypto.dart';
 import 'models.dart';
 import 'network_context.dart';
 import 'contextual_search.dart';
+import 'feature_stats.dart';
+import 'neural_model.dart';
 
-/// Small on-device neural classifier: 18 inputs, 6 tanh units, sigmoid output.
-/// Starts untrained; learns only from verified connections, not ICMP responses.
+/// Local online model learns expected connection quality from hashed server properties.
+/// It starts neutral and learns only from confirmed connection outcomes.
 class AdaptiveSelector {
+  static const journalLimit = 1000, historyLimit = 1000, provenLimit = 800;
   /// Input is already ranked. Round-robin keeps one protocol from using all slots.
   static List<VpnServer> shortlist(List<VpnServer> ranked, {int limit = 6,
       Map<String, HealthResult>? health}) {
@@ -39,18 +42,66 @@ class AdaptiveSelector {
     }
     return result;
   }
-  AdaptiveSelector() {
-    final random = Random(754);
-    hidden = List.generate(6, (_) => List.generate(19, (_) => (random.nextDouble() - .5) * .2));
-  }
-  late List<List<double>> hidden;
-  List<double> output = List.filled(7, 0);
+  AdaptiveSelector();
+  NeuralModel model = NeuralModel();
   final history = <String, List<int>>{};
   int samples = 0;
   final journal = <Map<String, dynamic>>[];
   /// Real system-VPN successes outlive the bounded 200-event diagnostics log.
   /// Keys are SHA-256 profile fingerprints, values carry no raw server secrets.
   final proven = <String, List<Map<String, dynamic>>>{};
+  // Index journal rows by profile/network so ranking does not rescan all 1,000 events
+  // for every candidate. Rows remain mutable for compatibility with persisted tests.
+  final _byProfile = <String, List<Map<String, dynamic>>>{};
+  final _byId = <String, List<Map<String, dynamic>>>{};
+  final _seq = Expando<int>('journal-seq');
+  final _stamps = Expando<({String? raw, DateTime? value})>('journal-stamp');
+  int _indexedCount = -1;
+  Map<String, dynamic>? _indexedLast;
+
+  void _syncJournalIndex() {
+    if (journal.length == _indexedCount &&
+        (journal.isEmpty ? _indexedLast == null : identical(journal.last, _indexedLast))) {
+      return;
+    }
+    _byProfile.clear();
+    _byId.clear();
+    var sequence = 0;
+    for (final row in journal) {
+      _seq[row] = sequence++;
+      final profile = row['profile'], id = row['profileId'];
+      if (profile is String) (_byProfile[profile] ??= []).add(row);
+      if (id is String) (_byId[id] ??= []).add(row);
+    }
+    _indexedCount = journal.length;
+    _indexedLast = journal.isEmpty ? null : journal.last;
+  }
+
+  DateTime? _journalStamp(Map<String, dynamic> row) {
+    final raw = row['time']?.toString();
+    final cached = _stamps[row];
+    if (cached != null && cached.raw == raw) return cached.value;
+    final parsed = DateTime.tryParse(raw ?? '');
+    _stamps[row] = (raw: raw, value: parsed);
+    return parsed;
+  }
+
+  Iterable<Map<String, dynamic>> _profileRows(String profile) sync* {
+    _syncJournalIndex();
+    final rows = _byProfile[profile];
+    if (rows == null) return;
+    for (var i = rows.length - 1; i >= 0; i--) {
+      yield rows[i];
+    }
+  }
+
+  List<Map<String, dynamic>> _relatedRows(String profile, String id) {
+    _syncJournalIndex();
+    final rows = <Map<String, dynamic>>{...? _byId[id], ...? _byProfile[profile]}.toList();
+    rows.sort((a, b) => (_seq[b] ?? 0).compareTo(_seq[a] ?? 0));
+    return rows;
+  }
+
   SourceReliability sourceReliability = SourceReliability();
   void record(VpnServer server, NetworkContext context, String outcome,
       {int? speed, int? verifiedLatencyMs, DateTime? now}) {
@@ -59,7 +110,7 @@ class AdaptiveSelector {
       'profile': key(server, context.environmentKey), 'profileId': profileId(server), 'network': context.type,
       'protocol': server.protocol, 'outcome': outcome, 'bytesPerSecond': speed,
       'verifiedLatencyMs': verifiedLatencyMs});
-    if (journal.length > 200) journal.removeAt(0);
+    while (journal.length > journalLimit) { journal.removeAt(0); }
     // Proxy-only and TCP preflight results never teach the system VPN policy.
     if (outcome == 'verified' || outcome == 'usable') {
       sourceReliability.observe(server, context, verifiedVpn:true, now:clock);
@@ -77,8 +128,8 @@ class AdaptiveSelector {
         'network': context.type,
         'verifiedLatencyMs': verifiedLatencyMs,
       });
-      if (contexts.length > 3) contexts.removeRange(3, contexts.length);
-      if (proven.length > 500) proven.remove(proven.keys.first);
+      if (contexts.length > 3) { contexts.removeRange(3, contexts.length); }
+      if (proven.length > provenLimit) { proven.remove(proven.keys.first); }
     }
   }
   String key(VpnServer s, String network) => sha256.convert(utf8.encode('$network|${s.protocol}|${s.profile}')).toString();
@@ -98,21 +149,19 @@ class AdaptiveSelector {
     final id = profileId(server);
     // A newer success on another network must not hide a recent failure here.
     // Only a subsequent confirmed VPN on this exact network clears the cooldown.
-    for (final row in journal.reversed) {
-      if (row['profile'] != sameNetwork) continue;
-      final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
+    for (final row in _profileRows(sameNetwork)) {
+      final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
-      if (age.isNegative || age >= const Duration(minutes: 10)) continue;
+      if (age.isNegative || age >= const Duration(minutes: 10)) { continue; }
       if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
       if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') return false;
     }
-    for (final row in journal.reversed) {
-      if (row['profile'] != sameNetwork && row['profileId'] != id) continue;
-      final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
+    for (final row in _relatedRows(sameNetwork, id)) {
+      final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
-      if (age.isNegative || age >= const Duration(days: 7)) continue;
+      if (age.isNegative || age >= const Duration(days: 7)) { continue; }
       if (row['profile'] == sameNetwork &&
           (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
           age < const Duration(minutes: 10)) { return false; }
@@ -137,13 +186,12 @@ class AdaptiveSelector {
     final sameNetwork = key(server, context.environmentKey);
     final id = profileId(server);
     var good = 0.0, bad = 0.0;
-    for (final row in journal.reversed) {
+    for (final row in _relatedRows(sameNetwork, id)) {
       final exact = row['profile'] == sameNetwork;
-      if (!exact && row['profileId'] != id) continue;
-      final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
+      final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
-      if (age.isNegative || age >= const Duration(days: 7)) continue;
+      if (age.isNegative || age >= const Duration(days: 7)) { continue; }
       final networkWeight = exact ? 1.0 : row['network'] == context.type ? .30 : .12;
       final ageWeight = 1 / (1 + age.inHours / 24.0);
       final weight = networkWeight * ageWeight;
@@ -168,7 +216,7 @@ class AdaptiveSelector {
         final stamp = DateTime.tryParse(proof['time']?.toString() ?? '');
         if (stamp == null) continue;
         final age = clock.difference(stamp.toUtc());
-        if (age.isNegative || age >= const Duration(days: 7)) continue;
+        if (age.isNegative || age >= const Duration(days: 7)) { continue; }
         final exact = proof['networkKey'] == sameNetwork;
         final weight = (exact ? 1.0 : proof['network'] == context.type ? .30 : .12) /
             (1 + age.inHours / 24.0);
@@ -183,9 +231,8 @@ class AdaptiveSelector {
     if (context.ambiguous) return 0;
     final id = key(server, context.environmentKey);
     final clock = now ?? DateTime.now().toUtc();
-    for (final entry in journal.reversed) {
-      if (entry['profile'] != id) continue;
-      final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
+    for (final entry in _profileRows(id)) {
+      final stamp = _journalStamp(entry);
       if (stamp == null) return 0;
       final age = clock.difference(stamp);
       if (age.isNegative) return 0;
@@ -200,75 +247,96 @@ class AdaptiveSelector {
     if (context.ambiguous) return 0;
     final id = key(server, context.environmentKey);
     final clock = now ?? DateTime.now().toUtc();
-    for (final entry in journal.reversed) {
-      if (entry['profile'] != id) continue;
-      final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
+    for (final entry in _profileRows(id)) {
+      final stamp = _journalStamp(entry);
       if (stamp == null || clock.isBefore(stamp) || clock.difference(stamp) >= const Duration(hours: 24)) return 0;
       if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' && entry['outcome'] != 'proxy_verified') return 0;
       return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);
     }
     return 0;
   }
-  List<double> features(VpnServer s, String network, int? latency, {NetworkContext? context}) {
-    final h = history[key(s, context?.environmentKey ?? network)] ?? [0, 0];
-    return [s.protocol == 'wireguard' ? 1 : 0, s.protocol == 'vless' ? 1 : 0,
-      s.protocol == 'shadowsocks' ? 1 : 0, network == 'wifi' ? 1 : 0,
-      network == 'mobile' ? 1 : 0, latency == null ? 0 : 1 / (1 + latency / 200),
-      (h[0] + 1) / (h[1] + 2), min(h[1], 10) / 10, ...(context ?? NetworkContext(type: network)).features];
-  }
-  List<double> _activation(List<double> x) => hidden.map((w) {
-    var z = w.last;
-    for (var i = 0; i < 18; i++) { z += w[i] * x[i]; }
-    final e = exp(2 * z.clamp(-15, 15));
-    return (e - 1) / (e + 1);
-  }).toList();
-  double predict(List<double> x) {
-    final h = _activation(x);
-    var z = output.last;
-    for (var j = 0; j < 6; j++) { z += output[j] * h[j]; }
-    return 1 / (1 + exp(-z.clamp(-30, 30)));
-  }
-  double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
-    final x = features(s, network, latency, context: context);
-    return .65 * predict(x) + .25 * x[6] + .1 * x[5];
-  }
-  void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
-    final x = features(s, network, latency, context: context);
-    for (var step = 0; step < 4; step++) {
-      final h = _activation(x), old = List<double>.from(output);
-      final error = predict(x) - (reward ?? (success ? 1 : 0)).clamp(0, 1);
-      for (var j = 0; j < 6; j++) {
-        final delta = error * old[j] * (1 - h[j] * h[j]);
-        for (var i = 0; i < 18; i++) { hidden[j][i] -= .08 * delta * x[i]; }
-        hidden[j][18] -= .08 * delta;
-        output[j] -= .08 * error * h[j];
-      }
-      output[6] -= .08 * error;
+  /// Sparse server-property features, crossed with the current network class.
+  Map<int, double> _vector(VpnServer s, String network, int? latency, {NetworkContext? context}) {
+    final networkClass = network == 'mobile' ? 'mobile' : network == 'wifi' ? 'wifi' : 'other';
+    final tokens = FeatureStats.featuresOf(s);
+    final country = s.countryCode.trim().toUpperCase();
+    if (country.length == 2 && RegExp(r'^[A-Z]{2}$').hasMatch(country)) tokens.add('cc:$country');
+    final scale = 1 / sqrt(tokens.length * 2);
+    final x = <int, double>{};
+    void put(String token, double value) {
+      final index = NeuralModel.index(token);
+      x[index] = (x[index] ?? 0) + value;
     }
-    final id = key(s, context?.environmentKey ?? network), h = history.putIfAbsent(key(s, context?.environmentKey ?? network), () => [0, 0]);
-    h[0] += success ? 1 : 0; h[1]++; samples++;
-    if (history.length > 500) history.remove(history.keys.firstWhere((k) => k != id));
+    for (final token in tokens) {
+      put(token, scale);
+      put('$networkClass|$token', scale);
+    }
+    final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
+    put('num:lat', latency == null ? 0 : 1 / (1 + latency / 200));
+    put('num:hist', (h[0] + 1) / (h[1] + 2) - .5);
+    put('num:histn', min(h[1], 10) / 10);
+    final numbers = (context ?? NetworkContext(type: network)).features;
+    for (var i = 0; i < numbers.length; i++) { put('ctx:$i', numbers[i]); }
+    return x;
   }
-  String encode() => jsonEncode({'version': 2, 'journal': journal, 'hidden': hidden,
-    'output': output, 'history': history, 'samples': samples, 'proven': proven,
+
+  double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
+    final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
+    final learned = model.predict(_vector(s, network, latency, context: context));
+    final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
+    final historyRatio = (h[0] + 1) / (h[1] + 2);
+    return .65 * learned + .25 * historyRatio + .1 * latencyTerm;
+  }
+
+  /// A server-attributed VPN outcome trains the property model with quality in [0, 1].
+  void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
+    final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
+    model.train(_vector(s, network, latency, context: context), target);
+    final id = key(s, context?.environmentKey ?? network);
+    final h = history.putIfAbsent(id, () => [0, 0]);
+    h[0] += success ? 1 : 0;
+    h[1]++;
+    samples++;
+    if (history.length > historyLimit) {
+      history.remove(history.keys.firstWhere((k) => k != id));
+    }
+  }
+  String encode() => jsonEncode({'version': 4, 'journal': journal, 'model': model.toJson(),
+    'history': history, 'samples': samples, 'proven': proven,
     'sourceReliability': sourceReliability.encode()});
+
+  /// Version 2 files retain their journal and proofs, but legacy dense weights
+  /// cannot be mapped to sparse feature weights, so the new model starts neutral.
   static AdaptiveSelector decode(String? raw) {
-    final model = AdaptiveSelector();
-    if (raw == null) return model;
+    final selector = AdaptiveSelector();
+    if (raw == null) return selector;
     try {
       final j = jsonDecode(raw) as Map;
-      if (j['version'] != 2) return model;
-      final h = (j['hidden'] as List).map((r) => (r as List).map((n) => (n as num).toDouble()).toList()).toList();
-      final o = (j['output'] as List).map((n) => (n as num).toDouble()).toList();
-      if (h.length != 6 || h.any((r) => r.length != 19) || o.length != 7 || [...h.expand((r) => r), ...o].any((v) => !v.isFinite)) return model;
+      final version = j['version'];
+      if (version != 2 && version != 3 && version != 4) return selector;
+      NeuralModel? restored;
+      if (version == 4) {
+        restored = NeuralModel.fromJson(j['model']);
+        if (restored == null) return selector;
+      } else if (version == 2) {
+        // Validate the legacy dense network before retaining its journal.
+        final oldHidden = (j['hidden'] as List).map((r) =>
+            (r as List).map((n) => (n as num).toDouble()).toList()).toList();
+        final oldOutput = (j['output'] as List).map((n) => (n as num).toDouble()).toList();
+        if (oldHidden.length != 6 || oldHidden.any((r) => r.length != 19) ||
+            oldOutput.length != 7 ||
+            [...oldHidden.expand((r) => r), ...oldOutput].any((v) => !v.isFinite)) {
+          return selector;
+        }
+      }
       final records = Map<String, dynamic>.from(j['history'] as Map);
-      if (records.length > 500) return model;
+      if (records.length > historyLimit) return selector;
       final parsed = records.map((k, v) => MapEntry(k, (v as List).cast<int>()));
-      if (parsed.values.any((r) => r.length != 2 || r[0] < 0 || r[1] < r[0])) return model;
+      if (parsed.values.any((r) => r.length != 2 || r[0] < 0 || r[1] < r[0])) return selector;
       final entries = j['journal'];
-      if (entries is List && entries.length <= 200) {
+      if (entries is List && entries.length <= journalLimit) {
         for (final entry in entries) {
-          if (entry is! Map || entry.keys.any((key) => key is! String)) continue;
+          if (entry is! Map || entry.keys.any((key) => key is! String)) { continue; }
           final row = Map<String, dynamic>.from(entry);
           if (row['time'] is! String || DateTime.tryParse(row['time'] as String) == null ||
               row['profile'] is! String || row['network'] is! String ||
@@ -276,34 +344,37 @@ class AdaptiveSelector {
           var valid = true;
           for (final field in ['bytesPerSecond', 'verifiedLatencyMs']) {
             final value = row[field];
-            if (value != null && (value is! num || !value.isFinite || value < 0)) {
-              valid = false;
-            }
+            if (value != null && (value is! num || !value.isFinite || value < 0)) valid = false;
           }
-          if (valid) model.journal.add(row);
+          if (valid) selector.journal.add(row);
         }
       }
       final proofs = j['proven'];
-      if (proofs is Map && proofs.length <= 500) {
+      if (proofs is Map && proofs.length <= provenLimit) {
         for (final entry in proofs.entries) {
           if (entry.key is! String || (entry.key as String).length != 64 ||
               entry.value is! List || (entry.value as List).length > 3) { continue; }
           final items = <Map<String, dynamic>>[];
           for (final row in entry.value as List) {
-            if (row is! Map) continue;
-            final parsed = Map<String, dynamic>.from(row);
-            if (parsed['networkKey'] is! String || parsed['time'] is! String ||
-                parsed['network'] is! String ||
-                DateTime.tryParse(parsed['time'] as String) == null) { continue; }
-            items.add(parsed);
+            if (row is! Map) { continue; }
+            final parsedRow = Map<String, dynamic>.from(row);
+            if (parsedRow['networkKey'] is! String || parsedRow['time'] is! String ||
+                parsedRow['network'] is! String ||
+                DateTime.tryParse(parsedRow['time'] as String) == null) { continue; }
+            items.add(parsedRow);
           }
-          if (items.isNotEmpty) model.proven[entry.key as String] = items;
+          if (items.isNotEmpty) selector.proven[entry.key as String] = items;
         }
       }
-      model.sourceReliability = SourceReliability.decode(j['sourceReliability']);
-      model.hidden = h; model.output = o; model.history.addAll(parsed); model.samples = j['samples'] as int;
-    } catch (_) { return AdaptiveSelector(); }
-    return model;
+      selector.sourceReliability = SourceReliability.decode(j['sourceReliability']);
+      selector.model = restored ?? NeuralModel();
+      selector.history.addAll(parsed);
+      // Versions 2 and 3 keep their journal/history, but start the new model
+      // cold because their old dense/linear weights are not compatible.
+      selector.samples = version == 4 ? (j['samples'] as int? ?? 0) : 0;
+    } catch (_) {
+      return AdaptiveSelector();
+    }
+    return selector;
   }
 }
-

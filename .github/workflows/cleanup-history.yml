@@ -1,25 +1,56 @@
-name: Audit Quiet VPN Actions history (non-destructive)
-# Historical stable releases and their tags must NEVER be removed by an Actions cleanup.
-# This workflow is intentionally manual and read-only.
+name: Quiet VPN Actions cleanup
+# Only completed workflow runs are eligible. Keep the newest eight per workflow.
+# Releases, tags, branches, source files, and in-progress runs are never touched.
 on:
+  push:
+    paths: ['.github/workflows/cleanup-history.yml']
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview deletions without removing runs"
+        required: true
+        type: boolean
+        default: true
+  schedule:
+    - cron: "17 3 * * 0"
 permissions:
   contents: read
-  actions: read
+  actions: write
+concurrency:
+  group: quiet-vpn-actions-cleanup
+  cancel-in-progress: false
 jobs:
-  audit:
+  cleanup:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 55
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      DRY_RUN: ${{ inputs.dry_run || false }}
     steps:
-      - name: List releases and build runs (no deletion)
+      - name: Keep eight newest completed runs per workflow
         shell: bash
         run: |
           set -euo pipefail
-          echo 'Stable releases (preserved):'
-          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.tag_name, .prerelease, .published_at] | @tsv'
-          echo 'Recent build runs (preserved):'
-          gh run list -R "$GH_REPO" --limit 30
-          echo 'No releases, tags, workflow runs, or artifacts were deleted.'
+          mapfile -t rows < <(gh api --paginate "repos/$GH_REPO/actions/runs?per_page=100&status=completed" --jq '.workflow_runs[] | [.workflow_id, .id] | @tsv')
+          declare -A kept=()
+          delete_ids=()
+          preserved=0
+          for row in "${rows[@]}"; do
+            read -r workflow_id run_id <<< "$row"
+            count=${kept[$workflow_id]:-0}
+            if (( count < 8 )); then
+              kept[$workflow_id]=$((count+1))
+              ((preserved+=1))
+            else
+              delete_ids+=("$run_id")
+            fi
+          done
+          if [[ "$DRY_RUN" == "true" ]]; then
+            printf 'DRY RUN: would delete %s completed runs.\n' "${#delete_ids[@]}"
+            printf 'Kept: %s; dry_run=true\n' "$preserved"
+            exit 0
+          fi
+          # Parallel deletion avoids timing out on repositories with long histories.
+          printf '%s\n' "${delete_ids[@]}" | xargs -r -P 8 -I '{}' gh api --method DELETE "repos/$GH_REPO/actions/runs/{}"
+          echo "Kept: $preserved; deleted: ${#delete_ids[@]}; dry_run=false"

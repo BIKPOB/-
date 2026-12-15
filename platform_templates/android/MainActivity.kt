@@ -2,6 +2,10 @@ package app.quietvpn.quiet_vpn
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -37,13 +41,35 @@ class MainActivity : FlutterActivity() {
                         }
                         "stop" -> {
                             SearchSessionService.clearRequested()
-                            stopService(Intent(applicationContext, SearchSessionService::class.java))
+                            applicationContext.startService(Intent(applicationContext, SearchSessionService::class.java)
+                                .setAction(SearchSessionService.ACTION_SEARCH_STOP))
                             result.success(null)
                         }
                         else -> result.notImplemented()
                     }
                 } catch (e: Exception) {
                     result.error("SEARCH_SESSION", "Не удалось запустить фоновый ИИ-подбор: ${e.javaClass.simpleName}", null)
+                }
+            }
+        io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/smart-idle")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "start" -> {
+                            val intent = Intent(applicationContext, SearchSessionService::class.java)
+                                .setAction(SearchSessionService.ACTION_IDLE_START)
+                            androidx.core.content.ContextCompat.startForegroundService(applicationContext, intent)
+                            result.success(null)
+                        }
+                        "stop" -> {
+                            applicationContext.startService(Intent(applicationContext, SearchSessionService::class.java)
+                                .setAction(SearchSessionService.ACTION_IDLE_STOP))
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("SMART_IDLE_SERVICE", "Не удалось изменить фоновый режим Smart Idle: ${e.javaClass.simpleName}", null)
                 }
             }
         io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/candidate-lab")
@@ -193,6 +219,36 @@ class MainActivity : FlutterActivity() {
                     }
                 } catch (_: Exception) { result.error("APP_ROUTING", "Не удалось прочитать или сохранить список приложений", null) }
             }
+        io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/native-handover")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "switchXray") { result.notImplemented(); return@setMethodCallHandler }
+                try {
+                    val remark = call.argument<String>("remark") ?: "Quiet VPN"
+                    val config = call.argument<String>("config") ?: throw IllegalArgumentException("Missing Xray config")
+                    val blocked = ArrayList(call.argument<List<String>>("blocked_apps") ?: emptyList())
+                    val bypass = call.argument<List<String>>("bypass_subnets")?.let { ArrayList(it) }
+                    val next = dev.amirzr.flutter_v2ray_client.v2ray.utils.Utilities
+                        .parseV2rayJsonFile(remark, config, blocked, bypass)
+                        ?: throw IllegalArgumentException("Xray config rejected")
+                    val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                        override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                            if (resultCode == 1) result.success(null)
+                            else result.error("HANDOVER_FAILED",
+                                "Новый Xray не запущен; прежний туннель сохранён или восстановлен", null)
+                        }
+                    }
+                    val intent = Intent(applicationContext,
+                        dev.amirzr.flutter_v2ray_client.v2ray.services.V2rayVPNService::class.java)
+                        .putExtra("COMMAND",
+                            dev.amirzr.flutter_v2ray_client.v2ray.utils.AppConfigs.V2RAY_SERVICE_COMMANDS.SWITCH_SERVICE)
+                        .putExtra("V2RAY_CONFIG", next)
+                        .putExtra("quietResultReceiver", receiver)
+                    applicationContext.startService(intent)
+                } catch (e: Exception) {
+                    result.error("HANDOVER_START",
+                        "Не удалось передать конфигурацию в действующий VPN-туннель: ${e.javaClass.simpleName}", null)
+                }
+            }
         NetworkBaselineStore.schedule(applicationContext)
         io.flutter.plugin.common.MethodChannel(engine.dartExecutor.binaryMessenger, "quietvpn/baseline")
             .setMethodCallHandler { call, result ->
@@ -227,7 +283,7 @@ class MainActivity : FlutterActivity() {
         if (::wg.isInitialized) wg.detach()
         // Swiping the task away destroys this Activity, not the user's active
         // foreground search. Do not close its candidates or worker queues.
-        if (!SearchSessionService.isRequested()) {
+        if (!SearchSessionService.keepsEngineAlive()) {
             // The engine survives this Activity: keep its existing EventChannel
             // listener, or WireGuard status events are lost when the user returns.
             ProxyProbe.cancel(); probeWorker.shutdownNow()

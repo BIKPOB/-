@@ -1,4 +1,7 @@
+import 'dart:io';
 import 'package:quiet_vpn/core/network_access.dart';
+import 'package:quiet_vpn/core/traffic.dart';
+import 'package:quiet_vpn/core/smart_idle_policy.dart';
 import 'package:quiet_vpn/core/candidate_lab.dart';
 import 'package:quiet_vpn/core/network_analysis.dart';
 import 'package:quiet_vpn/core/selection_policy.dart';
@@ -217,7 +220,7 @@ class DesktopSpeedEngine extends MeasuredEngine implements DesktopCapabilities {
   @override Future<NetworkContext> readNetwork() async => const NetworkContext(type: 'ethernet');
   @override Future<String> diagnostics() async => '';
   @override Future<Map<String, dynamic>> probeTunnel() async =>
-    {'delay': 100, 'quality': true, 'bytesPerSecond': currentSpeed};
+    {'delay': 100, 'quality': true, 'httpsVerified': true, 'bytesPerSecond': currentSpeed};
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
     connects++; chosen.add(server.host);
     currentSpeed = server.host == '1.1.1.1' ? 900000 : server.host == '9.9.9.9' ? 300000 : 200000;
@@ -245,13 +248,14 @@ class StableGoalEngine extends DesktopSpeedEngine {
     controller.add(EngineEvent(ConnectionState.connected, 'session-sensitive speed', true, currentSpeed));
   }
 }
-class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost {
+class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost, TrafficSource {
   ReserveEngine({this.rejectReserve=false});
   final bool rejectReserve;
+  @override Future<TrafficCounters?> readTraffic() async => const TrafficCounters(0, 0);
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
     connects++; chosen.add(server.host);
-    currentSpeed=connects==1 || (rejectReserve && connects==2)?100000:2000000;
-    controller.add(EngineEvent(ConnectionState.connected,'reserve fixture',true,currentSpeed));
+    currentSpeed=Platform.isWindows && connects==1 ? 2000000 : connects==1 ? 200000 : (rejectReserve && connects==2 ? 100000 : 2000000);
+    controller.add(EngineEvent(ConnectionState.connected,'reserve fixture',true,currentSpeed,null,true));
   }
   @override Future<String> resolveCandidate(String host) async => host;
   @override Future<void> startCandidates(String configuration) async {}
@@ -675,7 +679,7 @@ void main() {
       expect(vm.autoStatus,contains('автоматически не сохранён'));
     } finally {vm.dispose();await engine.dispose();}
   });
-  test('one deep invocation reaches a successful fourth round without repeating endpoints', () async {
+  test('one deep invocation reaches tunnel success after staged proxy rounds without repeating endpoints', () async {
     final engine=FourthRoundEngine();
     const channel=MethodChannel('quietvpn/xray-state');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel,
@@ -687,11 +691,11 @@ void main() {
       autoMonitor:ServerMonitor(probe:(_)async=>const HealthResult(Reachability.reachable,1)));
     try {
       await vm.initialize();await vm.autoConnect(deep:true);
-      // After 24 failures recovery preserves the first working tunnel.
+      // After 24 failed tunnel starts, recovery preserves the first working tunnel.
       expect(engine.connects,25);expect(engine.chosen.toSet().length,25);
       expect(vm.autoStatus,contains('Связь восстановлена'));
       expect(vm.connectionVerified,true);
-      expect(vm.autoAttemptReports.join('\n'),contains('Раунд 4/4'));
+      expect(vm.autoAttemptReports.join('\n'),contains('Раунд 3/4'));
       await vm.disconnect();
     } finally {vm.dispose();await engine.dispose();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel,null);}
@@ -965,7 +969,10 @@ void main() {
       expect(engine.connects, 8);
       expect(vm.state, ConnectionState.error);
       expect(vm.canDisconnect, false);
-      expect(vm.learningSamples, 0);
+      expect(vm.learningSamples, 8,
+        reason: 'Each server-specific failed tunnel attempt is a negative training sample');
+      expect(vm.learningJournal.length, 8);
+      expect(vm.learningJournal.every((row) => row['outcome'] == 'unconfirmed'), isTrue);
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('deep selection expands beyond eight servers without another click', () async {
@@ -1171,27 +1178,38 @@ void main() {
   });
 
   for(final reject in [false,true]) {
-    test('prepared reserve switches once, with one rollback on failure: $reject',() async {
+    test('automatic idle handover switches once, with rollback on failed verification: $reject',() async {
       final engine=ReserveEngine(rejectReserve:reject);
-      var now=DateTime.utc(2026,10,18);
       final other=VpnServer.fromJson({...server.toJson(),'id':'reserve','host':'9.9.9.9',
         'profile':server.profile.replaceAll('8.8.8.8','9.9.9.9')});
       final lab=ReserveLabFixture(engine);
       final vm=VpnViewModel(engine,MemoryProfiles(),ServerMonitor(),
         catalogLoader:()async=>PublicCatalogResult([other],false,0),
-        reserveClock:()=>now,reserveLabFactory:(_)=>lab);
+        reserveLabFactory:(_)=>lab,
+        smartIdlePolicy:SmartIdlePolicy(idleAfter:Duration.zero,measurementWindow:Duration.zero));
       try {
         await vm.initialize();await vm.connect(null);await Future<void>.delayed(Duration.zero);
         vm.setReserveEnabled(true);
-        await vm.checkReserve(); expect(engine.disconnects,0);
-        now=now.add(const Duration(minutes:2));await vm.checkReserve();expect(engine.disconnects,0);
-        now=now.add(const Duration(minutes:2));await vm.checkReserve();
-        expect(engine.connects,reject?3:2);
-        expect(engine.disconnects,reject?2:1);
-        expect(vm.state,ConnectionState.connected);
-        expect(vm.connectionVerified,true);
-        expect(vm.reserveStatus,contains(reject?'Возврат подтверждён':'Переход подтверждён'));
-        await vm.checkReserve();expect(engine.connects,reject?3:2);
+        if (Platform.isWindows) {
+          for(var i=0;i<500 && !vm.reserveStatus.contains('WFP');i++) {
+            await Future<void>.delayed(const Duration(milliseconds:10));
+          }
+          expect(engine.connects,1,reason:'Windows must not disconnect/reconnect without a packet gate');
+          expect(engine.disconnects,0);
+          expect(vm.state,ConnectionState.connected);
+          expect(vm.connectionVerified,true);
+          expect(vm.reserveStatus,contains('WFP'));
+        } else {
+          final expectedConnects=reject?3:2;
+          for(var i=0;i<500 && engine.connects<expectedConnects;i++) {
+            await Future<void>.delayed(const Duration(milliseconds:10));
+          }
+          expect(engine.connects,expectedConnects,reason:'idle monitor should trigger a candidate check');
+          expect(engine.disconnects,reject?2:1);
+          expect(vm.state,ConnectionState.connected);
+          expect(vm.connectionVerified,true);
+          expect(vm.reserveStatus,contains(reject?'Возврат подтверждён':'Переход подтверждён'));
+        }
         await vm.disconnect();
       } finally {vm.dispose();await engine.dispose();}
     });

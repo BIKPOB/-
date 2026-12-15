@@ -11,8 +11,8 @@ void main() {
     final queue = ConnectionStrategy.tunnelQueue([], pool, deep: true,
       priority: (_) => 0, screened: pool.take(6).map(ConnectionStrategy.profileKey).toSet());
     expect(queue.take(4).map((s) => s.host), pool.skip(6).map((s) => s.host));
-    expect(queue.length, 8);
-    expect(queue.map(ConnectionStrategy.profileKey).toSet().length, 8);
+    expect(queue.length, 10);
+    expect(queue.map(ConnectionStrategy.profileKey).toSet().length, 10);
   });
   test('proven alternative wins; protected candidates get two exploration slots', () {
     final servers = PublicCatalog.parse('ss://aes-128-gcm:secret@a.example:443\n'
@@ -20,7 +20,7 @@ void main() {
       'vless://12345678-1234-1234-1234-123456789abc@c.example:443?security=tls\n'
       'ss://aes-128-gcm:secret@d.example:443').servers;
     final selected = ConnectionStrategy.select(servers, limit: 3, priority: (_) => 0);
-    expect(selected.map((s) => s.host), ['b.example', 'c.example', 'a.example']);
+    expect(selected.map((s) => s.host), ['a.example', 'd.example', 'b.example']);
     final proven = ConnectionStrategy.select(servers, limit: 1,
       priority: (s) => s.host == 'd.example' ? 1 : 0);
     expect(proven.single.host, 'd.example');
@@ -28,36 +28,61 @@ void main() {
       priority: (s) => s.host == 'b.example' ? -1 : 0);
     expect(cooldown.any((s) => s.host == 'b.example'), false);
   });
-  test('deep queue fills eight slots after zero or one proxy success', () {
+  test('deep queue keeps all available candidates after zero or one proxy success', () {
     final pool = PublicCatalog.parse([for (var i = 0; i < 12; i++)
       'vless://12345678-1234-1234-1234-123456789abc@node$i.example:443?security=tls'].join('\n')).servers;
     for (final verified in [pool.take(0).toList(), [pool.last]]) {
       final queue = ConnectionStrategy.tunnelQueue(verified, pool,
         deep: true, priority: (_) => 0);
-      expect(queue.length, 8);
-      expect(queue.map((s) => s.profile).toSet().length, 8);
+      expect(queue.length, 12);
+      expect(queue.map((s) => s.profile).toSet().length, 12);
       if (verified.isNotEmpty) expect(queue.first, pool.last);
     }
     expect(ConnectionStrategy.tunnelQueue([], pool.take(3).toList(),
       deep: true, priority: (_) => 0).length, 3);
     expect(ConnectionStrategy.tunnelQueue([pool.last], pool,
-      deep: false, priority: (_) => 0).length, 6);
+      deep: false, priority: (_) => 0).length, 12);
   });
-  test('deep WireGuard fallback keeps eight distinct configurations', () {
+  test('deep WireGuard fallback keeps all distinct configurations', () {
     final pool = [for (var i = 0; i < 10; i++) VpnServer(
       id: '$i', name: '$i', country: 'Test', countryCode: 'US',
       host: '192.0.2.${i + 1}', port: 51820, transport: 'udp',
       profile: '# public config\n[Interface]\nPrivateKey = fixture-$i', source: 'same-source')];
     final queue = ConnectionStrategy.tunnelQueue([], [...pool, ...pool],
       deep: true, priority: (_) => 0);
-    expect(queue.length, 8);
-    expect(queue.map((s) => s.profile).toSet().length, 8);
+    expect(queue.length, 10);
+    expect(queue.map((s) => s.profile).toSet().length, 10);
     expect(ConnectionStrategy.tunnelQueue([], pool,
-      deep: false, priority: (_) => 0).length, 6);
+      deep: false, priority: (_) => 0).length, 10);
   });
+  test('quick queue caps at 16 and deep queue caps at 32', () {
+    final pool = PublicCatalog.parse([for (var i = 0; i < 40; i++)
+      'vless://12345678-1234-1234-1234-123456789abc@wide$i.example:443?security=tls'].join('\n')).servers;
+    final quick = ConnectionStrategy.tunnelQueue([], pool,
+      deep: false, priority: (_) => 0);
+    final deep = ConnectionStrategy.tunnelQueue([], pool,
+      deep: true, priority: (_) => 0);
+    expect(quick.length, 16);
+    expect(deep.length, 32);
+    expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 32);
+  });
+  test('restored protocol groups order WireGuard then Shadowsocks then VLESS', () {
+    final proxies = PublicCatalog.parse(
+      'vless://12345678-1234-1234-1234-123456789abc@vless.example:443?security=tls\n'
+      'ss://aes-128-gcm:secret@ss.example:443').servers;
+    final wireguard = VpnServer(id:'wg',name:'WG',country:'Test',countryCode:'US',
+      host:'wg.example',port:51820,transport:'udp',
+      profile:'[Interface]\nPrivateKey = fixture',source:'NiREvil/vless');
+    final queue = ConnectionStrategy.tunnelQueue(
+      [proxies.first], [...proxies, wireguard],
+      deep:false, priority:(_) => 0);
+    expect(queue.map((s) => s.protocol), ['wireguard','shadowsocks','vless']);
+  });
+
   test('Xray reason does not expose log credentials or addresses', () {
     const raw = 'failed to build > invalid "password": SECRET at private.example';
     expect(XrayFailure.explain(raw), 'Некорректный ключ REALITY');
     expect(XrayFailure.explain('unrecognized SECRET'), isNull);
   });
 }
+

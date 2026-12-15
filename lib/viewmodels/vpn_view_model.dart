@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../core/models.dart';
 import '../core/traffic.dart';
+import '../core/smart_idle_policy.dart';
 import '../core/profile_policy.dart';
 import '../core/server_monitor.dart';
 import '../data/profile_store.dart';
@@ -37,11 +38,16 @@ import '../platform/desktop_capabilities.dart';
 import '../core/site_bypass.dart';
 
 class VpnViewModel extends ChangeNotifier {
+  // Keep the quick search bounded; engine startup failures must be surfaced
+  // promptly instead of extending the user-visible wait.
+  static const Duration quickSearchBudget = Duration(seconds: 15);
+  static const Duration quickCandidateAttempt = Duration(seconds: 5);
   VpnViewModel(this.engine, this.store, this.monitor, {
     Future<PublicCatalogResult> Function()? catalogLoader, NetworkAccessMonitor? accessMonitor, NetworkAnalyzer? networkAnalyzer, BaselineMonitor? baselineMonitor,
     CandidateLab Function(CandidateHost)? healthLabFactory, CandidateLab Function(ReserveCandidateHost)? reserveLabFactory, DateTime Function()? reserveClock,
     Future<String> Function()? networkReader, ServerMonitor? autoMonitor, ServerMonitor? backgroundMonitor, DpiProbe? dpiProbe,
-  }) : _dpiProbe=dpiProbe??DpiProbe(), _accessMonitor=accessMonitor??NetworkAccessMonitor(), _healthLabFactory=healthLabFactory, _baselineMonitor=baselineMonitor??BaselineMonitor(), _networkAnalyzer=networkAnalyzer??NetworkAnalyzer(), _reserveLabFactory=reserveLabFactory, _reserveNow=reserveClock??DateTime.now,
+    SmartIdlePolicy? smartIdlePolicy,
+  }) : _idlePolicy=smartIdlePolicy??SmartIdlePolicy(), _dpiProbe=dpiProbe??DpiProbe(), _accessMonitor=accessMonitor??NetworkAccessMonitor(), _healthLabFactory=healthLabFactory, _baselineMonitor=baselineMonitor??BaselineMonitor(), _networkAnalyzer=networkAnalyzer??NetworkAnalyzer(), _reserveLabFactory=reserveLabFactory, _reserveNow=reserveClock??DateTime.now,
        _catalogLoader = catalogLoader ?? PublicCatalog.shared.load,
        _autoRefreshCatalog = catalogLoader == null,
        _quickCatalogLoader = catalogLoader ?? PublicCatalog.shared.local,
@@ -60,6 +66,8 @@ class VpnViewModel extends ChangeNotifier {
   final Future<PublicCatalogResult> Function() _quickCatalogLoader;
   bool _quickDraining = false, _quickAutoSearch = false;
   StreamSubscription<void>? _searchCancelSubscription;
+  StreamSubscription<void>? _smartIdleStopSubscription;
+  bool _smartIdleKeepAliveState = false;
   final Future<String> Function()? _networkReader;
   final VpnEngine engine;
   final ProfileStore store;
@@ -331,27 +339,13 @@ class VpnViewModel extends ChangeNotifier {
   }
   Future<void> _refreshPolicy() async {
     final last=DateTime.fromMillisecondsSinceEpoch((_labStorage['policyTime'] as num?)?.toInt()??0);
-    if(DateTime.now().difference(last)<const Duration(hours:6)) return;
+    if(_policy.version >= 2 && DateTime.now().difference(last)<const Duration(hours:6)) return;
     _labStorage['policyTime']=DateTime.now().millisecondsSinceEpoch;
     try {
       final text=await SelectionPolicy.fetch();final next=SelectionPolicy.parse(text);
       if(next.version>=_policy.version) {_policy=next;_labStorage['policy']=text;}
     } catch(_) { /* Offline rules remain available. */ }
     await _saveLab();
-  }
-  static List<VpnServer> _transportDiversity(List<VpnServer> ranked) {
-    final groups=<String,List<VpnServer>>{};
-    for(final s in ranked) {
-      final q=Uri.tryParse(s.profile)?.queryParameters;
-      final key='${s.protocol}|${q?['type']??"tcp"}|${q?['security']??"none"}';
-      groups.putIfAbsent(key,()=>[]).add(s);
-    }
-    final result=<VpnServer>[];
-    for(var round=0;;round++) {
-      var added=false;
-      for(final group in groups.values) {if(round<group.length){result.add(group[round]);added=true;}}
-      if(!added) return result;
-    }
   }
   bool get _desktop => engine is DesktopCapabilities;
   bool get _requiresSpeed => _desktop || engine is CandidateHost;
@@ -431,17 +425,20 @@ class VpnViewModel extends ChangeNotifier {
     // Genuine HTTPS confirmation is useful even without a speed download.
     // Never turn an interrupted/failed preflight into a negative training label.
     final proved = outcome == 'verified' || outcome == 'usable';
-    // The neural classifier is trained on confirmed VPN outcomes, never on
-    // proxy-only handshakes or missing/ambiguous network observations.
-    if (proved) {
-      _selector.observe(server, context.type, latency, success:true,
-        context:context, reward:reward ?? .65);
-    }
     // A common network failure must not condemn a subscription/server.
     final recorded = _searchRecovery && !proved &&
         (outcome == 'unconfirmed' || outcome == 'slow_or_unstable')
         ? 'recovery_unconfirmed'
         : _searchAccess?.learningOutcome(outcome, context, DateTime.now()) ?? outcome;
+    // Train both sides of the on-device model, but only on outcomes classified
+    // as server-specific VPN evidence. Proxy-only, interrupted and ambiguous
+    // network observations never become negative labels.
+    final confirmedFailure = !proved && !context.ambiguous &&
+        (recorded == 'unconfirmed' || recorded == 'slow_or_unstable');
+    if (proved || confirmedFailure) {
+      _selector.observe(server, context.type, latency, success:proved,
+        context:context, reward:proved ? (reward ?? .65) : 0.0);
+    }
     _recordFeatures(server, context, recorded, evidence: evidence);
     if (_searchRecovery && proved) {
       final history = RecoveryHistory(_labStorage['recoveryHistory']);
@@ -553,7 +550,7 @@ class VpnViewModel extends ChangeNotifier {
     searchProgress.start(deep, DateTime.now());
     _searchVisited.clear();
     _searchCatalog = null;
-    _searchDeadline = DateTime.now().add(deep ? const Duration(minutes:12) : const Duration(seconds:15));
+    _searchDeadline = DateTime.now().add(deep ? const Duration(minutes:12) : quickSearchBudget);
     final reports = <String>[];
     final rounds = deep ? 4 : 2;
     final startedEpoch = _autoEpoch;
@@ -577,6 +574,7 @@ class VpnViewModel extends ChangeNotifier {
       if (_disposed || startedEpoch != _autoEpoch) return;
       for (var round=1; round<=rounds; round++) {
         if (_disposed || !DateTime.now().isBefore(_searchDeadline!)) break;
+        reports.add('Раунд $round/$rounds · ${deep ? "глубокий" : "быстрый"} подбор');
         searchProgress.beginRound(round);
         _roundCanContinue = false;
         final visited = _searchVisited.length;
@@ -628,7 +626,6 @@ class VpnViewModel extends ChangeNotifier {
             break;
           }
         }
-        reports.add('Раунд $round/$rounds · ${deep ? "глубокий" : "быстрый"} подбор');
         reports.addAll(autoAttemptReports);
         if (_disposed || _autoEpoch != expectedEpoch || !_roundCanContinue ||
             _nativeNeedsStop || _searchVisited.length == visited) { break; }
@@ -753,8 +750,13 @@ class VpnViewModel extends ChangeNotifier {
         !_searchVisited.contains(ConnectionStrategy.profileKey(s)) &&
         !(engine is SiteBypassHost && (engine as SiteBypassHost).bypassSites.isNotEmpty && s.protocol == 'wireguard') &&
         (!_desktop || s.protocol != 'vless' || ConnectionStrategy.protectedVless(s))).toList();
+      final sourceGroupCounts = <String,int>{};
+      for (final server in pool) {
+        sourceGroupCounts.update(PublicCatalog.sourceGroup(server), (count) => count + 1, ifAbsent: () => 1);
+      }
       autoAttemptReports.add('База: ${catalog.status}\n'
-        '${['wireguard', 'vless', 'shadowsocks'].map((p) => '$p: ${pool.where((s) => s.protocol == p).length} профилей').join('; ')}');
+        '${['wireguard', 'vless', 'shadowsocks'].map((p) => '$p: ${pool.where((s) => s.protocol == p).length} профилей').join('; ')}\n'
+        'Группы источников: ${sourceGroupCounts.entries.map((entry) => '${entry.key}: ${entry.value}').join('; ')}');
       final rotationData = Map<String,dynamic>.from((_labStorage['rotation'] as Map?) ?? {});
       final rotation = SearchRotation(rotationData);
       final rotationNetwork = sha256.convert(utf8.encode(context.environmentKey)).toString();
@@ -816,6 +818,18 @@ class VpnViewModel extends ChangeNotifier {
           final sourceRank = sourceScore(b).compareTo(sourceScore(a));
           if (sourceRank != 0) return sourceRank;
         }
+        // Once the on-device model has real VPN-confirmed samples, let its
+        // network/protocol/latency prediction participate before generic
+        // property priors. A cold model must never steer the first searches.
+        if (adaptiveRankingEnabled && _selector.samples >= 3) {
+          final rightHealth = latency?[b.id], leftHealth = latency?[a.id];
+          final rightRtt = rightHealth != null && rightHealth.protocolVerified
+              ? rightHealth.milliseconds : null;
+          final leftRtt = leftHealth != null && leftHealth.protocolVerified
+              ? leftHealth.milliseconds : null;
+          final learnedModel = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
+          if (learnedModel != 0) return learnedModel;
+        }
         final experience = experienceOf(b).compareTo(experienceOf(a));
         if (experience != 0) return experience;
         final speed = speedOf(b).compareTo(speedOf(a));
@@ -838,8 +852,14 @@ class VpnViewModel extends ChangeNotifier {
             ? rightHealth.milliseconds : null;
         final leftRtt = leftHealth != null && leftHealth.protocolVerified
             ? leftHealth.milliseconds : null;
-        final score = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
-        if (score != 0) return score;
+        // A cold model is deliberately excluded from every ranking tier.
+        // Its initial weights are only an initialization prior, not evidence;
+        // allowing them into this final tie-breaker made first-run ordering
+        // depend on arbitrary feature hashes before any confirmed VPN sample.
+        if (_selector.samples >= 3) {
+          final score = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
+          if (score != 0) return score;
+        }
         // Untested UDP is not known-bad, but avoid spending the first 20s on it.
         return (a.protocol == 'wireguard' ? 1 : 0).compareTo(b.protocol == 'wireguard' ? 1 : 0);
       }
@@ -947,7 +967,7 @@ class VpnViewModel extends ChangeNotifier {
         _selector.record(server, context, 'preflight_unreachable');
       }
       clearRankCaches(); // the journal changed: recentPriority of these servers is now -1
-      // Ten-minute scheduling cooldown, not neural training or a permanent ban.
+      // Ten-minute scheduling cooldown, not a learning label or a permanent ban.
       if (failedPreflight.isNotEmpty) {
         try { await store.saveSelector(_selector.encode()); } catch (_) { }
         if (cancelled()) return;
@@ -955,15 +975,17 @@ class VpnViewModel extends ChangeNotifier {
       if (skippedTcp > 0) autoAttemptReports.add('TCP: $skippedTcp адресов не ответили при повторной проверке; оставлены в резерве для проверки туннеля. Это не доказывает блокировку.');
       candidates.sort((a, b) => rank(a, b, latency));
       final mixed = [for (final tier in [1, 0, -1])
-        ...PublicCatalog.diverse(candidates.where((s) => priority(s) == tier).toList())];
+        ...ConnectionStrategy.select(
+          PublicCatalog.diverse(candidates.where((s) => priority(s) == tier).toList()),
+          limit: candidates.length,
+          priority: (_) => 0,
+        )];
       // A fast search should test more than one VLESS transport/source.
       // Real, recent HTTPS health still gets first priority.
-      final quickMix = [
-        ..._transportDiversity(mixed.where((s)=>s.protocol!='wireguard').toList()),
-        ...mixed.where((s)=>s.protocol=='wireguard'),
-      ];
+      final quickMix = ConnectionStrategy.select(
+        mixed, limit: mixed.length, priority: priority);
       var ordered = ConnectionStrategy.select(deep ? mixed : quickMix,
-        limit: deep ? 8 : 6, priority: priority);
+        limit: deep ? 96 : 48, priority: priority);
       if (!deep && adaptiveRankingEnabled) {
         // Proven tunnel checks outrank predictions, with two reserved slots.
         // A bounded UCB-like source estimator ranks other source/protocol
@@ -980,16 +1002,22 @@ class VpnViewModel extends ChangeNotifier {
           historical: historical,
           desirability: (s) {
             final old = _selector.experienceScore(s, context, now:rankingTime);
-            final model = _selector.score(s, network, null, context:context);
+            // Keep a cold neural model neutral; it must not steer the first searches.
+            final model = _selector.samples >= 3
+                ? _selector.score(s, network, null, context:context) : .5;
             final sourceValue = source.estimate(s, context, now:rankingTime).optimistic;
             return .50 * old + .35 * sourceValue + .15 * model;
           },
           sourceExposure: (s) => source.estimate(s, context, now:rankingTime).exposure,
+          limit: 48,
         );
+      }
+      if (!deep && adaptiveRankingEnabled) {
+        ordered = ConnectionStrategy.select(ordered, limit: 48, priority: priority);
       }
       final recoveryRanked = _searchRecovery
           ? RecoveryPlanner.order(pool,recoveryHistory,context,rankingTime) : mixed;
-      if (_searchRecovery) ordered = recoveryRanked.take(deep ? 8 : 6).toList();
+      if (_searchRecovery) ordered = recoveryRanked.take(deep ? 96 : 48).toList();
       // Quick search without a proven server: screen up to a whole group in parallel through
       // the candidate core and stop at the first that passes, instead of paying up to 5 s
       // per dead server in a sequential tunnel loop. A proven server still goes first, as before.
@@ -997,9 +1025,9 @@ class VpnViewModel extends ChangeNotifier {
       if(engine is CandidateHost && (_searchRecovery || quickFirstWins || (deep && !ordered.any((s) => priority(s) == 1)))) {
         final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery,
           resolveCache:_resolveCache,resolveScope:context.environmentKey);
-        final proxyRanked=_transportDiversity(mixed.where((s)=>s.protocol!='wireguard').toList());
-        final limit=quickFirstWins ? (context.metered != false ? CandidateLab.meteredHandshakeGroup : CandidateLab.handshakeGroup)
-            : _searchRecovery ? (deep ? 24 : 6) : min(6,_policy.deepCandidates);
+        final proxyRanked=ConnectionStrategy.select(mixed.where((s)=>s.protocol!='wireguard').toList(), limit:mixed.length, priority:priority);
+        final limit=quickFirstWins ? min(48,_policy.fastCandidates)
+            : _searchRecovery ? (deep ? 64 : 16) : min(96,_policy.deepCandidates);
         final known=proxyRanked.where((s)=>_selector.recentSpeed(s,context)>=targetBytesPerSecond).toList()
           ..sort((a,b)=>_selector.recentSpeed(b,context).compareTo(_selector.recentSpeed(a,context)));
         final benchmark=(quickFirstWins || known.isEmpty)?null:known.first;
@@ -1031,7 +1059,7 @@ class VpnViewModel extends ChangeNotifier {
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
             fastSeconds:quickFirstWins ? min(7,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds-5))
               : min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
-            deepSeconds:min(_searchRecovery ? 18 : 30,min(_policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)))),
+            deepSeconds:min(_searchRecovery ? 18 : _policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds))),
           onAttempt:attempted, firstWins:quickFirstWins, routeValid:validRoute, status:(value){autoStatus=value;_notify();},
           onResult:(finding){
             searchProgress.completed++;
@@ -1068,7 +1096,7 @@ class VpnViewModel extends ChangeNotifier {
             ...usable.map((f)=>f.server),
             ...recoveryRanked.where((s)=>!confirmed.contains(ConnectionStrategy.profileKey(s)) && !failed.contains(ConnectionStrategy.profileKey(s))),
             ...recoveryRanked.where((s)=>failed.contains(ConnectionStrategy.profileKey(s))),
-          ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 8 : 6).toList();
+          ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 8 : 16).toList();
         }
         autoAttemptReports.add('Прокси: в выборке ${proxyPool.length}, результатов ${findings.length}, '
           'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? 8 : 6}; '
@@ -1113,7 +1141,7 @@ class VpnViewModel extends ChangeNotifier {
         } else {
           final available = _searchDeadline!.difference(DateTime.now());
           if (available <= Duration.zero) break;
-          await _quickAttempt(Duration(milliseconds: min(5000, available.inMilliseconds)));
+          await _quickAttempt(Duration(milliseconds:min(5000,available.inMilliseconds)));
         }
         if (_localNetworkFailure) {
           autoStatus = 'Подбор остановлен: ошибка выбора базовой сети, серверы не оценивались';
@@ -1279,23 +1307,55 @@ class VpnViewModel extends ChangeNotifier {
   }
   final CandidateLab Function(ReserveCandidateHost)? _reserveLabFactory;
   final DateTime Function() _reserveNow;
-  Future<void> checkReserve() => _watchReserve();
+  Future<void> checkReserve() => _watchReserve(force: true);
+  // Opt-in: retain the existing reserve toggle until native packet gating is available.
   bool reserveEnabled = false;
-  String reserveStatus = 'Подготовка резерва выключена';
+  String reserveStatus = 'Автоматический поиск резерва выключен';
   final _handoverPolicy = HandoverPolicy();
   Timer? _reserveTimer;
   CandidateLab? _reserveLab;
   bool _reserveBusy = false;
-  bool get _reserveAllowed => _foreground || _desktop;
+  bool _handoverInProgress = false;
+  bool _trafficGateReleaseInProgress = false;
+  DateTime? _trafficGateRetryAt;
+  final SmartIdlePolicy _idlePolicy;
+  bool get _reserveAllowed => _foreground || _desktop || Platform.isAndroid;
   int _reserveEpoch = 0, _reserveCursor = 0;
   CandidateResult? _reserve;
   DateTime? _reserveTime, _reserveAttempt;
   NetworkContext? _reserveNetwork;
+  void _syncSmartIdleKeepAlive(bool enabled) {
+    if (engine is! SmartIdleControlHost || _smartIdleKeepAliveState == enabled) return;
+    _smartIdleKeepAliveState = enabled;
+    unawaited((engine as SmartIdleControlHost).setSmartIdleMonitoring(enabled)
+      .catchError((Object error) {
+        if (enabled) _smartIdleKeepAliveState = false;
+        if (enabled && reserveEnabled && state == ConnectionState.connected && !_disposed) {
+          reserveEnabled = false;
+          _cancelReserve();
+          reserveStatus = 'Android не запустил фоновую службу Smart Idle; автоматический поиск выключен';
+          _notify();
+          if (engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive) {
+            unawaited(_releaseTrafficGate());
+          }
+          _scheduleTraffic();
+        }
+      }));
+  }
   void setReserveEnabled(bool value) {
     reserveEnabled = value;
     _cancelReserve();
-    reserveStatus = value ? 'Подготовка после подключения; Android: пока приложение открыто' : 'Подготовка резерва выключена';
+    reserveStatus = value ? 'Ожидание 20 секунд без пользовательского трафика' : 'Автоматический поиск резерва выключен';
+    final gateActive = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
+    if (value) {
+      _syncSmartIdleKeepAlive(state == ConnectionState.connected);
+    } else if (gateActive) {
+      unawaited(_releaseTrafficGate());
+    } else {
+      _syncSmartIdleKeepAlive(false);
+    }
     _notify();
+    _scheduleTraffic();
   }
   void _cancelReserve() {
     _handoverPolicy.resetEvidence();
@@ -1304,58 +1364,67 @@ class VpnViewModel extends ChangeNotifier {
     unawaited(_reserveLab?.cancel().catchError((Object _) {}));
   }
   void _scheduleReserve() {
-    if (!reserveEnabled || _disposed || !_reserveAllowed || autoSelecting || busy ||
-        _reserveBusy || state != ConnectionState.connected || engine is! ReserveCandidateHost ||
-        activeServer?.protocol == 'wireguard') {
+    if (!reserveEnabled || !_idlePolicy.isIdle || _disposed || !_reserveAllowed || autoSelecting || busy ||
+        _reserveBusy || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
       return;
     }
-    _reserveTimer ??= Timer(_reserveAttempt == null ? const Duration(seconds: 5) : const Duration(minutes: 2), () {
+    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
+      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
+      return;
+    }
+    _reserveTimer ??= Timer(_reserveAttempt == null ? const Duration(seconds: 1) : const Duration(minutes: 2), () {
       _reserveTimer=null; unawaited(_watchReserve());
     });
   }
-  Future<void> _watchReserve() async {
+  Future<void> _watchReserve({bool force = false}) async {
     if (_reserveBusy || busy || autoSelecting || _disposed || !reserveEnabled || !_reserveAllowed ||
-        state != ConnectionState.connected || engine is! ReserveCandidateHost) {
+        (!force && !_idlePolicy.isIdle) || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
+      return;
+    }
+    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
+      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
+      _notify();
       return;
     }
     _reserveBusy=true;
     final token=_reserveEpoch, session=_connectionEpoch;
     bool live() => !_disposed && reserveEnabled && _reserveAllowed && token==_reserveEpoch &&
-      session==_connectionEpoch && !autoSelecting && !busy && state==ConnectionState.connected;
+      session==_connectionEpoch && !autoSelecting && !busy && state==ConnectionState.connected &&
+      (force || _idlePolicy.isIdle);
     try {
       await _stopHealthChecks();
       if (!live()) return;
       final context=await _network();
       if (!live() || context.ambiguous || context.type=='offline') return;
       if (_reserveNetwork!=null && !_reserveNetwork!.sameConnection(context)) {
-        _reserve=null; _reserveTime=null; _handoverPolicy.resetEvidence();
+        _reserve=null; _reserveTime=null; _reserveAttempt=null; _handoverPolicy.resetEvidence();
       }
       _reserveNetwork=context;
       final metered=context.metered!=false;
-      if (!_handoverPolicy.reserveBytes(4194304,metered,_reserveNow())) {
-        reserveStatus='Достигнут часовой лимит проверок; VPN сохранён'; return;
-      }
-      int? speed;
-      try {
-        final sample=await _probeTunnel();
-        if ((sample?['delay'] as num? ?? -1)>=0) speed=(sample?['bytesPerSecond'] as num?)?.toInt();
-      } catch (_) { /* Failed samples require repeated confirmation. */ }
-      if (!live() || !context.sameConnection(await _network())) return;
-      _handoverPolicy.observe(speed,targetBytesPerSecond,_reserveNow());
-      measuredBytesPerSecond=speed; connectionVerified=(speed??0)>=targetBytesPerSecond;
-      final degraded=_handoverPolicy.degraded(_reserveNow());
+      // Do not benchmark the live tunnel here: that would manufacture traffic and
+      // defeat idle detection. Compare candidates with the last genuine tunnel sample.
+      final currentSpeed=networkContext.sameConnection(context) && internetVerified
+          ? measuredBytesPerSecond ?? 0 : 0;
       final needsReserve=_reserve==null || _reserveNetwork?.sameConnection(context)!=true ||
           _reserveTime==null || _reserveNow().difference(_reserveTime!)>=const Duration(minutes:2);
-      final maySearch=_reserveAttempt==null || _reserveNow().difference(_reserveAttempt!)>=Duration(minutes:degraded?2:10);
+      final maySearch=_reserveAttempt==null || _reserveNow().difference(_reserveAttempt!)>=const Duration(minutes:10);
       if (needsReserve && maySearch && _handoverPolicy.reserveBytes(6291456,metered,_reserveNow())) {
         _reserveAttempt=_reserveNow();
         reserveStatus='Проверка запасного сервера; текущий VPN остаётся включён'; _notify();
         final catalog=await _catalogLoader();
         if (!live()) return;
+        final rankAt=_reserveNow();
         final candidates=PublicCatalog.diverse([..._imports,...catalog.servers].where((s)=>
           s.protocol!='wireguard' && s.profile!=activeServer?.profile &&
-          _handoverPolicy.eligible(s.profile,_reserveNow()) &&
-          (!_desktop || s.protocol!='vless' || ConnectionStrategy.protectedVless(s))).toList());
+          _handoverPolicy.eligible(s.profile,rankAt) &&
+          (!_desktop || s.protocol!='vless' || ConnectionStrategy.protectedVless(s))).toList())
+          ..sort((a,b) {
+            final aWorked=_selector.workedBefore(a,context,now:rankAt);
+            final bWorked=_selector.workedBefore(b,context,now:rankAt);
+            if (aWorked!=bWorked) return aWorked ? -1 : 1;
+            return _selector.experienceScore(b,context,now:rankAt)
+                .compareTo(_selector.experienceScore(a,context,now:rankAt));
+          });
         if (candidates.isNotEmpty) {
           final start=_reserveCursor%candidates.length;
           final batch=[...candidates.skip(start),...candidates.take(start)].take(3).toList();
@@ -1368,6 +1437,17 @@ class VpnViewModel extends ChangeNotifier {
               return live() && !current.ambiguous && context.sameConnection(current);
             },status:(_){});
           if (!live()) return;
+          for (final result in results) {
+            if (!live()) return;
+            if (result.usable) {
+              await _remember(result.server,context,result.latencyMs,'proxy_verified',
+                speed:result.speed,
+                reward:.2+.8*(result.speed/(result.speed+targetBytesPerSecond))*result.consistency);
+            } else if (result.error?.startsWith('HTTPS через прокси:')==true) {
+              await _remember(result.server,context,null,'proxy_unconfirmed',
+                evidence:FeatureStats.failureEvidence(result.error));
+            }
+          }
           final good=results.where((r)=>r.usable && r.speed>=targetBytesPerSecond).toList();
           _reserve=good.isEmpty?null:good.first; _reserveTime=_reserveNow(); _reserveNetwork=context;
         }
@@ -1377,19 +1457,53 @@ class VpnViewModel extends ChangeNotifier {
       if (candidate==null || time==null) { reserveStatus='Подходящий резерв не найден; текущий VPN сохранён'; return; }
       final fresh = _reserveNow().difference(time) < const Duration(minutes: 2);
       reserveStatus = fresh
-        ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; готов к проверке при разрыве'
+        ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; переключение возможно при преимуществе не менее 15%'
         : 'Резерв сохранён; замер устарел. При разрыве потребуется повторное подтверждение соединения';
-      if (_handoverPolicy.canSwitch(profile:candidate.server.profile,speed:candidate.speed,current:speed??0,
+      // Windows currently has no WFP-backed packet gate. Keep the verified
+      // reserve for diagnostics/recovery, but never perform an unattended
+      // disconnect/reconnect handover that could expose app traffic physically.
+      if (Platform.isWindows && engine is DesktopCapabilities && engine is! TrafficGateHost) {
+        reserveStatus = fresh
+          ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; автопереключение Windows ожидает защиту WFP'
+          : 'Резерв сохранён; автопереключение Windows ожидает защиту WFP';
+        return;
+      }
+      if (_idlePolicy.isIdle && _handoverPolicy.canSwitchIdle(profile:candidate.server.profile,speed:candidate.speed,current:currentSpeed,
           target:targetBytesPerSecond,measuredAt:time,now:_reserveNow()) && context.sameConnection(await _network()) && live()) {
         final previous=activeServer;
         if (previous==null) return;
         _handoverPolicy.beginSwitch(_reserveNow());
+        _handoverInProgress=true;
         autoSelecting=true;
         final watch=Stopwatch()..start();
         bool allowed()=>!_disposed && reserveEnabled && token==_reserveEpoch;
         Future<bool> activate(VpnServer server) async {
           try {
           if (!allowed() || !context.sameConnection(await _network())) return false;
+          if (engine is NativeHandoverHost &&
+              previous.protocol != 'wireguard' && server.protocol != 'wireguard') {
+            await importProfile(server.profile,server.name,'Резерв · ${server.source}',updateFilter:false);
+            if (!allowed()) return false;
+            activeServer=server;
+            state=ConnectionState.connecting;
+            connectionVerified=false; internetVerified=false; measuredBytesPerSecond=null;
+            connectionStage='Безразрывная замена Xray внутри действующего VPN';
+            _connectionEpoch++; _notify();
+            if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
+            try {
+              await (engine as NativeHandoverHost).switchTunnel(server);
+              final handoverDeadline=DateTime.now().add(const Duration(seconds:35));
+              while (allowed() && state==ConnectionState.connecting &&
+                  DateTime.now().isBefore(handoverDeadline)) {
+                await Future<void>.delayed(const Duration(milliseconds:200));
+              }
+              return allowed() && state==ConnectionState.connected && internetVerified &&
+                  context.sameConnection(await _network());
+            } finally {
+              if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(false);
+            }
+          }
+          if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
           await disconnect(automatic:true);
           if (!allowed() || _nativeNeedsStop) return false;
           await importProfile(server.profile,server.name,'Резерв · ${server.source}',updateFilter:false);
@@ -1399,15 +1513,22 @@ class VpnViewModel extends ChangeNotifier {
           while (allowed() && (busy || _stopping || state==ConnectionState.connecting) && DateTime.now().isBefore(deadline)) {
             await Future<void>.delayed(const Duration(milliseconds:200));
           }
-          return allowed() && state==ConnectionState.connected && connectionVerified &&
+          final hasSpeed = measuredBytesPerSecond != null && measuredBytesPerSecond! > 0;
+          final speedAcceptable = !hasSpeed || measuredBytesPerSecond! >= targetBytesPerSecond * .8;
+          return allowed() && state==ConnectionState.connected && internetVerified && speedAcceptable &&
             context.sameConnection(await _network());
           } catch (_) { return false; }
+          finally { if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(false); }
         }
         try {
           reserveStatus='Переход на проверенный резерв'; _notify();
           final ok=await activate(candidate.server);
           if (!allowed()) return;
-          if (ok) {reserveStatus='Переход подтверждён за ${watch.elapsed.inSeconds} с; пауза переключений 10 минут';}
+          if (ok) {
+            reserveStatus = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive
+                ? 'Резерв проверен; трафик будет выпущен после быстрой проверки при первом обращении'
+                : 'Переход подтверждён за ${watch.elapsed.inSeconds} с; пауза переключений 10 минут';
+          }
           else {
             _handoverPolicy.failed(candidate.server.profile,_reserveNow());
             reserveStatus='Резерв не подтвердился; одна попытка возврата'; _notify();
@@ -1416,7 +1537,7 @@ class VpnViewModel extends ChangeNotifier {
             reserveStatus=restored?'Возврат подтверждён; автоматические переходы на паузе':'Возврат не подтверждён; автоматические переходы остановлены';
             if (!restored) reserveEnabled=false;
           }
-        } finally { autoSelecting=false; _reserve=null; _reserveTime=null; }
+        } finally { autoSelecting=false; _handoverInProgress=false; _reserve=null; _reserveTime=null; }
       }
     } catch (_) { reserveStatus='Резерв не подтверждён; повтор позже, текущий VPN не переключается'; }
     finally { _reserveLab=null; _reserveBusy=false; if (!_disposed) {_notify(); _scheduleReserve(); _scheduleBackgroundPreflight();} }
@@ -1459,18 +1580,64 @@ class VpnViewModel extends ChangeNotifier {
   final traffic = TrafficMeter();
   final _clock = Stopwatch()..start();
   String? connectionStage;
+  Future<void> _releaseTrafficGate() async {
+    if (_trafficGateReleaseInProgress || _disposed || engine is! TrafficGateHost ||
+        !(engine as TrafficGateHost).trafficGateActive) {
+      return;
+    }
+    _trafficGateReleaseInProgress = true;
+    try {
+      await (engine as TrafficGateHost).releaseTrafficGate();
+      _trafficGateRetryAt = null;
+      _idlePolicy.reset();
+      reserveStatus = 'Трафик разблокирован после повторной HTTPS-проверки';
+      if (!reserveEnabled) {
+        _syncSmartIdleKeepAlive(false);
+      }
+    } catch (error) {
+      _trafficGateRetryAt = _reserveNow().add(const Duration(seconds: 10));
+      reserveStatus = 'HTTPS-проверка при возобновлении не пройдена; трафик остаётся заблокирован. Повтор через 10 секунд';
+    } finally {
+      _trafficGateReleaseInProgress = false;
+      _notify();
+    }
+  }
+
   void _scheduleTraffic() {
     _trafficTimer?.cancel();
     final source = engine is TrafficSource ? engine as TrafficSource : null;
-    if (_disposed || !_foreground || state != ConnectionState.connected || source == null) {
-      traffic.reset(); return;
+    final gatePending = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
+    if (_disposed || (!reserveEnabled && !gatePending) || !_reserveAllowed || state != ConnectionState.connected || source == null) {
+      traffic.reset(); _idlePolicy.reset(); return;
     }
     final epoch = _connectionEpoch;
     _trafficTimer = Timer(const Duration(seconds: 1), () async {
       TrafficCounters? counters;
       try { counters = await source.readTraffic().timeout(const Duration(seconds: 2)); } catch (_) { }
-      if (_disposed || !_foreground || epoch != _connectionEpoch || state != ConnectionState.connected) return;
-      if (counters == null) { traffic.reset(); } else { traffic.sample(counters, _clock.elapsed); }
+      final gateStillPending = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
+      if (_disposed || (!reserveEnabled && !gateStillPending) || !_reserveAllowed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
+      final gateActive = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
+      final wasIdle = _idlePolicy.isIdle;
+      if (counters == null) {
+        traffic.reset();
+        _idlePolicy.observe(null, _reserveNow(), strictActivity:gateActive);
+      } else {
+        traffic.sample(counters, _clock.elapsed);
+        _idlePolicy.observe(counters, _reserveNow(), strictActivity:gateActive);
+      }
+      if (wasIdle && !_idlePolicy.isIdle) {
+        _reserveTimer?.cancel(); _reserveTimer=null;
+        if (_reserveBusy && !_handoverInProgress) {
+          unawaited(_reserveLab?.cancel().catchError((Object _) {}));
+          if (_reserve == null) _reserveAttempt = null;
+          reserveStatus='Пользовательский трафик возобновился; поиск альтернатив остановлен';
+        }
+      }
+      if (gateActive && (!_idlePolicy.isIdle || !reserveEnabled) &&
+          (_trafficGateRetryAt == null || !_reserveNow().isBefore(_trafficGateRetryAt!))) {
+        unawaited(_releaseTrafficGate());
+      }
+      if (_idlePolicy.isIdle && reserveEnabled) _scheduleReserve();
       _notify(); _scheduleTraffic();
     });
   }
@@ -1537,7 +1704,7 @@ class VpnViewModel extends ChangeNotifier {
       try {
         final raw=await store.loadNetworkLab();
         if(raw!=null) { _labStorage=Map<String,dynamic>.from(jsonDecode(raw) as Map); _featureStats = null; }
-        if(_labStorage['policy'] is String) _policy=SelectionPolicy.parse(_labStorage['policy'] as String);
+        if(_labStorage['policy'] is String) { final saved=SelectionPolicy.parse(_labStorage['policy'] as String); if(saved.version >= 2) _policy=saved; }
         final context=await _network();
         for(final entry in _labStorage['analyses'] as List? ?? []) {
           final a=NetworkAnalysis.fromJson(Map<String,dynamic>.from(entry as Map));
@@ -1550,9 +1717,28 @@ class VpnViewModel extends ChangeNotifier {
           if (autoSelecting) unawaited(cancelAutoSelection());
         });
       }
+      if (engine is SmartIdleControlHost) {
+        _smartIdleStopSubscription = (engine as SmartIdleControlHost).smartIdleStopRequests.listen((_) {
+          setReserveEnabled(false);
+          reserveStatus = 'Умный простой выключен из уведомления';
+          _notify();
+        });
+      }
       await engine.initialize();
       try { networkContext = await _network(); } catch (_) { /* Metadata is optional. */ }
       ready = true;
+      // Warm every restored source group on Windows, where there is no Android JobScheduler.
+      // The first quick
+      // search still uses local snapshots immediately; completed refreshes are
+      // then reused by subsequent searches without waiting on subscription hosts.
+      if (_autoRefreshCatalog && Platform.isWindows && engine is CandidateHost) {
+        unawaited(() async {
+          try {
+            final refreshed = await PublicCatalog.shared.load();
+            if (!_disposed) _healthCatalog = refreshed.servers;
+          } catch (_) { /* Local validated snapshots remain the quick-search fallback. */ }
+        }());
+      }
     } catch (_) { message = 'Не удалось инициализировать VPN или защищённое хранилище. На Windows проверьте установку и запуск от администратора.'; state = ConnectionState.error; }
     if (servers.isNotEmpty) selectedId = servers.first.id;
     _scheduleProbe(immediate: true); _scheduleBackgroundPreflight(immediate: true); _scheduleBaseline(immediate: true); _scheduleHealthStatus(); _notify();
@@ -1578,7 +1764,8 @@ class VpnViewModel extends ChangeNotifier {
     if (_disposed || _foreground == visible) return;
     _foreground = visible;
     _scheduleHealthStatus();
-    if (!visible && !_desktop) _cancelReserve();
+    // The VPN foreground service keeps Android's tunnel counters available while
+    // a bypassed app is in front. Do not cancel Smart Idle just because the UI hides.
     _baselineTimer?.cancel();
     if (visible) _scheduleBaseline(immediate: true);
     _backgroundTimer?.cancel(); _backgroundEpoch++; _backgroundMonitor.cancel();
@@ -1815,6 +2002,7 @@ class VpnViewModel extends ChangeNotifier {
       connectionVerified = false; internetVerified = false; measuredBytesPerSecond = null;
       traffic.reset(); connectionStage = 'Запуск VPN';
       _connectionEpoch++;
+      _idlePolicy.reset();
       _connectTimeout?.cancel();
       _connectTimeout = Timer(Duration(seconds: autoSelecting ? (activeServer?.protocol == 'wireguard' ? 20 : 60) : (activeServer?.protocol == 'wireguard' ? 50 : 100)), () {
         if (state == ConnectionState.connecting) {
@@ -1823,8 +2011,9 @@ class VpnViewModel extends ChangeNotifier {
       });
       _notify();
       // A native start call cannot hold the entire UI indefinitely.
-      await engine.connect(server, auth).timeout(Duration(seconds:
-        _quickAutoSearch && automatic ? 10 : automatic ? 70 : 100));
+      await engine.connect(server, auth).timeout(
+        _quickAutoSearch && automatic ? const Duration(seconds: 10)
+            : Duration(seconds: automatic ? 70 : 100));
     } catch (error) {
       if (selectedAutomatically && selectionEpoch != _autoEpoch) return;
       _localNetworkFailure = error is PlatformException && error.code == 'BASE_NETWORK';
@@ -1859,7 +2048,12 @@ class VpnViewModel extends ChangeNotifier {
           if (internetVerified && event.latencyMs != null &&
               event.latencyMs! >= 0) { _rememberVerifiedHealth(event.latencyMs!); }
           if (!autoSelecting && internetVerified) { _learnManualConnection(); }
-          _scheduleTraffic(); _scheduleBackgroundPreflight(); _notify();
+          if (engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive) {
+            _idlePolicy.armTrafficGate(_reserveNow());
+          }
+          _scheduleTraffic(); _scheduleBackgroundPreflight();
+          if (reserveEnabled) _syncSmartIdleKeepAlive(true);
+          _notify();
           // Windows already measured HTTPS through this VPN before emitting
           // connected. Reuse that proof; never run an expensive second probe.
           if (engine is DesktopCapabilities && event.latencyMs != null &&
@@ -1892,6 +2086,7 @@ class VpnViewModel extends ChangeNotifier {
         _nativeNeedsStop = false; activeServer = null;
         _connectionEpoch++; _connectTimeout?.cancel(); _connectTimeout = null;
         state = ConnectionState.disconnected; _clearConfirmation();
+        _syncSmartIdleKeepAlive(false);
         _notify();
       case ConnectionState.error:
         unawaited(_fail(event.message ?? 'Ошибка VPN'));
@@ -2080,6 +2275,8 @@ class VpnViewModel extends ChangeNotifier {
     monitor.cancel();
     unawaited(_subscription?.cancel());
     unawaited(_searchCancelSubscription?.cancel());
+    unawaited(_smartIdleStopSubscription?.cancel());
+    _syncSmartIdleKeepAlive(false);
     super.dispose();
   }
 }

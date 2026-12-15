@@ -1,13 +1,13 @@
 name: Build Android APK
 on:
   push:
-    paths: ['assets/**', 'lib/**', 'test/**', 'tools/**', 'platform_templates/**', 'pubspec*', '.github/workflows/verify.yml', '.github/workflows/windows.yml']
+    paths: ['assets/**', 'lib/**', 'test/**', 'tools/**', 'platform_templates/**', 'pubspec*', 'docs/releases/**', '.github/workflows/verify.yml', '.github/workflows/windows.yml']
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
   android:

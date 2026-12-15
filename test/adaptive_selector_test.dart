@@ -73,16 +73,16 @@ void main() {
     expect(saved, isNot(contains('secret-profile')));
     expect(AdaptiveSelector.decode(saved).workedBefore(server, anotherWifi, now:now), isTrue);
   });
-  test('learned verified VPN survives 200 diagnostic events and restart', () {
+  test('learned verified VPN survives a full diagnostic journal and restart', () {
     final model = AdaptiveSelector();
     const wifi = NetworkContext(type:'wifi', session:'my-net');
     model.record(server, wifi, 'usable', verifiedLatencyMs: 72);
-    for (var i = 0; i < 240; i++) {
+    for (var i = 0; i < AdaptiveSelector.journalLimit + 40; i++) {
       final other = VpnServer.fromJson({...server.toJson(), 'id':'other-$i',
         'profile':'unconfirmed-profile-$i'});
       model.record(other, wifi, 'preflight_unreachable');
     }
-    expect(model.journal.length, 200);
+    expect(model.journal.length, AdaptiveSelector.journalLimit);
     expect(model.journal.any((e) => e['outcome'] == 'usable'), isFalse);
     expect(model.workedBefore(server, wifi), isTrue);
     expect(model.experienceScore(server, wifi), greaterThan(.5));
@@ -168,15 +168,15 @@ void main() {
   });
   test('uncertain outcomes are journaled without training and journal stays bounded', () {
     final model = AdaptiveSelector();
-    for (var i = 0; i < 220; i++) {
+    for (var i = 0; i < AdaptiveSelector.journalLimit + 20; i++) {
       model.record(server, const NetworkContext(type: 'wifi'), 'unconfirmed');
     }
     expect(model.samples, 0);
-    expect(model.journal.length, 200);
+    expect(model.journal.length, AdaptiveSelector.journalLimit);
     final encoded = model.encode();
     expect(encoded, isNot(contains('secret-profile')));
     expect(encoded, isNot(contains('example.com')));
-    expect(AdaptiveSelector.decode(encoded).journal.length, 200);
+    expect(AdaptiveSelector.decode(encoded).journal.length, AdaptiveSelector.journalLimit);
   });
   test('six attempts cover each protocol twice even if WireGuard ranks first', () {
     final ranked = [for (final p in ['wireguard', 'vless', 'shadowsocks'])
@@ -188,19 +188,34 @@ void main() {
   });
   test('online training increases confidence for success and decreases it for failure', () {
     final good = AdaptiveSelector(), bad = AdaptiveSelector();
-    final features = good.features(server, 'wifi', 100);
-    final initial = good.predict(features);
+    final initial = good.score(server, 'wifi', 100);
     for (var i = 0; i < 20; i++) {
       good.observe(server, 'wifi', 100, success: true);
       bad.observe(server, 'wifi', 100, success: false);
     }
-    expect(good.predict(features), greaterThan(initial));
-    expect(bad.predict(features), lessThan(initial));
+    expect(good.score(server, 'wifi', 100), greaterThan(initial));
+    expect(bad.score(server, 'wifi', 100), lessThan(initial));
     expect(good.samples, 20);
+  });
+  test('learned server properties transfer across profiles sharing an SNI', () {
+    VpnServer profile(String id, String uuid, String sni) => VpnServer(
+      id: id, name: id, country: '', countryCode: 'DE', host: '203.0.113.10',
+      port: 443, transport: 'tcp',
+      profile: 'vless://$uuid@203.0.113.10:443?security=reality&sni=$sni&type=tcp',
+      source: 'feed-a', protocol: 'vless');
+    final trained = profile('one', 'uuid-one', 'cdn.example.org');
+    final sameProperties = profile('two', 'uuid-two', 'cdn.example.org');
+    final differentProperties = profile('three', 'uuid-three', 'other.example.net');
+    final selector = AdaptiveSelector();
+    for (var i = 0; i < 24; i++) {
+      selector.observe(trained, 'wifi', 45, success: true, reward: .9);
+    }
+    expect(selector.score(sameProperties, 'wifi', 45),
+      greaterThan(selector.score(differentProperties, 'wifi', 45)));
   });
   test('history is separated by network and round-trips without profile secrets', () {
     final model = AdaptiveSelector()..observe(server, 'wifi', 50, success: true);
-    expect(model.features(server, 'wifi', 50)[6], greaterThan(model.features(server, 'mobile', 50)[6]));
+    expect(model.score(server, 'wifi', 50), greaterThan(model.score(server, 'mobile', 50)));
     final saved = model.encode();
     expect(saved, isNot(contains('secret-profile')));
     expect(saved, isNot(contains('example.com')));
@@ -208,5 +223,31 @@ void main() {
     expect(copy.score(server, 'wifi', 50), model.score(server, 'wifi', 50));
     expect(AdaptiveSelector.decode('broken').samples, 0);
   });
+  test('version-3 learning state migrates history but resets incompatible linear weights', () {
+    final base = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi');
+    final legacy = {
+      'version': 3,
+      'journal': [{
+        'time': DateTime.utc(2026, 12, 15).toIso8601String(),
+        'profile': base.key(server, wifi.environmentKey),
+        'profileId': base.profileId(server),
+        'network': 'wifi',
+        'protocol': 'vless',
+        'outcome': 'verified',
+        'bytesPerSecond': 120000,
+        'verifiedLatencyMs': 40,
+      }],
+      'model': {'w': {'2': [.7, .2]}},
+      'history': <String, dynamic>{},
+      'samples': 12,
+      'proven': <String, dynamic>{},
+    };
+    final restored = AdaptiveSelector.decode(jsonEncode(legacy));
+    expect(restored.journal.length, 1);
+    expect(restored.samples, 0);
+    expect(restored.recentSpeed(server, wifi, now: DateTime.utc(2026, 12, 15, 12)), 120000);
+  });
+
 }
 

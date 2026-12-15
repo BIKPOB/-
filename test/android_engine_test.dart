@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/platform/android_engine.dart';
@@ -13,6 +14,142 @@ void main() {
     });
   });
   tearDown(() {messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/candidate-lab'), null);});
+  test('Android Xray handover keeps the native VPN service and TUN alive', () async {
+    var nativeSwitches = 0, starts = 0, stops = 0, probes = 0, gateProbes = 0;
+    var failNormalSwitchOnce = true, failResumeProbeOnce = true;
+    final nativeConfigs = <Map<String, dynamic>>[];
+    final events = <EngineEvent>[];
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/wg'), (call) async {
+      if (call.method == 'stage') return 'disconnected';
+      return null;
+    });
+    for (final name in ['quietvpn/wg-events', 'flutter_v2ray_client/status']) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+    messenger.setMockMethodCallHandler(const MethodChannel('flutter_v2ray_client'), (call) async {
+      if (call.method == 'initializeV2Ray') return null;
+      if (call.method == 'startV2Ray') starts++;
+      if (call.method == 'stopV2Ray') stops++;
+      return null;
+    });
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/app-routing'),
+      (_) async => <String>[]);
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/xray-state'), (call) async {
+      if (call.method == 'stage') return 'CONNECTED';
+      if (call.method == 'prepareDiagnostics') return '/tmp/quiet-xray.log';
+      if (call.method == 'resolveEndpoint') return '192.0.2.1';
+      if (call.method == 'cancelProbe') return null;
+      if (call.method == 'probe') {
+        probes++;
+        return {'delay': 25, 'latencyMs': 25, 'quality': true,
+          'httpsVerified': true, 'detail': 'HTTPS подтверждён'};
+      }
+      if (call.method == 'tunnelProbe') {
+        gateProbes++;
+        if (gateProbes == 2 && failResumeProbeOnce) {
+          failResumeProbeOnce = false;
+          return {'delay': -1, 'httpsVerified': false,
+            'detail': 'simulated resume probe timeout'};
+        }
+        return {'delay': 19, 'latencyMs': 19, 'httpsVerified': true,
+          'quality': false, 'detail': 'HTTPS через gate подтверждён'};
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(const MethodChannel('quietvpn/native-handover'), (call) async {
+      expect(call.method, 'switchXray');
+      expect(call.arguments['config'], isA<String>());
+      nativeSwitches++;
+      final config = Map<String, dynamic>.from(jsonDecode(call.arguments['config']) as Map);
+      nativeConfigs.add(config);
+      if (nativeSwitches == 2 && failNormalSwitchOnce) {
+        failNormalSwitchOnce = false;
+        throw PlatformException(code: 'simulated-switch-timeout');
+      }
+      return null;
+    });
+    final engine = AndroidEngine();
+    final subscription = engine.events.listen(events.add);
+    const server = VpnServer(id: 'next', name: 'next', country: '', countryCode: '',
+      host: '192.0.2.1', port: 443, transport: 'tcp', source: 'test',
+      protocol: 'vless',
+      profile: 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=none');
+    try {
+      await engine.initialize();
+      for (var i = 0; i < 40 && probes < 1; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(probes, 1, reason: 'initial active tunnel should be verified before handover');
+      await engine.switchTunnel(server);
+      expect(nativeSwitches, 1, reason: 'only the gate config is installed before user activity');
+      expect(gateProbes, 1);
+      expect(engine.trafficGateActive, isTrue);
+      final gateOutbounds = nativeConfigs.first['outbounds'] as List;
+      expect(gateOutbounds.any((item) => item['tag'] == 'block' && item['protocol'] == 'blackhole'), isTrue);
+      final gateRules = (nativeConfigs.first['routing'] as Map)['rules'] as List;
+      expect(gateRules.first['domain'], contains('full:www.gstatic.com'));
+      expect(gateRules.any((rule) => rule['port'] == '853' && rule['outboundTag'] == 'proxy'), isTrue);
+      final catchAllGateIndex = gateRules.indexWhere((rule) =>
+          rule['outboundTag'] == 'block' && rule['inboundTag'] is List &&
+          (rule['inboundTag'] as List).contains('tun') &&
+          !rule.containsKey('port') && !rule.containsKey('domain'));
+      expect(catchAllGateIndex, greaterThan(0),
+          reason: 'all non-probe traffic entering the TUN must remain blocked');
+      expect(gateRules.indexWhere((rule) => rule['domain'] is List),
+          lessThan(catchAllGateIndex));
+      expect(gateRules.indexWhere((rule) => rule['port'] == '53'),
+          lessThan(catchAllGateIndex));
+      expect(gateRules.indexWhere((rule) => rule['port'] == '853'),
+          lessThan(catchAllGateIndex));
+      expect(starts, 0, reason: 'must not start a second VPN service');
+      expect(stops, 0, reason: 'must not stop the existing VPN service');
+      expect(probes, 1, reason: 'normal probe is not run while the gate is active');
+      for (var i = 0; i < 40 &&
+          !events.any((e) => e.state == ConnectionState.connected &&
+              (e.message ?? '').contains('трафик ожидает активности')); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(events.any((e) => e.state == ConnectionState.connected && e.httpsVerified), isTrue);
+      expect(events.last.message, contains('трафик ожидает активности'));
+      await expectLater(engine.releaseTrafficGate(), throwsA(isA<StateError>()));
+      expect(nativeSwitches, 1,
+          reason: 'a failed resume proof must not install normal routing');
+      expect(gateProbes, 2);
+      expect(engine.trafficGateActive, isTrue,
+          reason: 'traffic must remain gated after a failed HTTPS proof');
+      await expectLater(engine.releaseTrafficGate(), throwsA(isA<PlatformException>()));
+      expect(nativeSwitches, 3,
+          reason: 'an ambiguous normal-config failure must trigger gate restoration');
+      expect(gateProbes, 3);
+      expect(engine.trafficGateActive, isTrue,
+          reason: 'traffic must remain gated after a failed normal-config switch');
+      final restoredGateOutbounds = nativeConfigs.last['outbounds'] as List;
+      expect(restoredGateOutbounds.any((item) =>
+          item['tag'] == 'block' && item['protocol'] == 'blackhole'), isTrue);
+      await engine.releaseTrafficGate();
+      expect(nativeSwitches, 4, reason: 'normal routing is installed only after a fresh resume-time proof');
+      expect(gateProbes, 4);
+      expect(engine.trafficGateActive, isFalse);
+      final normalOutbounds = nativeConfigs.last['outbounds'] as List;
+      expect(normalOutbounds.any((item) => item['tag'] == 'block'), isFalse);
+      for (var i = 0; i < 40 &&
+          !events.any((e) => (e.message ?? '').contains('Трафик разблокирован')); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(events.last.message, contains('Трафик разблокирован'));
+    } finally {
+      await subscription.cancel();
+      await engine.dispose();
+      for (final name in [
+        'quietvpn/wg', 'quietvpn/wg-events', 'flutter_v2ray_client/status',
+        'flutter_v2ray_client', 'quietvpn/app-routing', 'quietvpn/xray-state',
+        'quietvpn/native-handover',
+      ]) {
+        messenger.setMockMethodCallHandler(MethodChannel(name), null);
+      }
+    }
+  });
+
   testWidgets('disconnect waits for our VPN network to disappear', (tester) async {
     var reads = 0, complete = false;
     const network = MethodChannel('quietvpn/catalog-cache');

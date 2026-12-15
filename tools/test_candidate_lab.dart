@@ -97,11 +97,13 @@ Future<void> stalledTlsRegression() async {
     final host=StalledProxyHost(acknowledge:acknowledge);
     final reports=<CandidateResult>[],statuses=<String>[];
     final results=await CandidateLab(host,probe:ShortDeadlineProbe()).run(
-      [for(var i=1;i<=12;i++) fixture(i)],deep:false,metered:true,
+      // Thirteen candidates force the 12-inbound core cap to split into two
+      // groups, exercising both stalled-TLS cleanup and forward progress.
+      [for(var i=1;i<=13;i++) fixture(i)],deep:false,metered:true,
       routeValid:() async=>true,status:statuses.add,onResult:reports.add)
       .timeout(const Duration(seconds:5));
-    check(results.length==12 && results.every((r)=>!r.usable),'Stalled CONNECT/TLS skipped candidates');
-    check(reports.length==12 && statuses.where((s)=>s.startsWith('Параллельная')).length==2,
+    check(results.length==13 && results.every((r)=>!r.usable),'Stalled CONNECT/TLS skipped candidates');
+    check(reports.length==13 && statuses.where((s)=>s.startsWith('Параллельная')).length==2,
       'No live results or no advancement to the next group');
     check(host.listeners.isEmpty && host.peers.isEmpty,'Stalled proxy resources survived cleanup');
   }
@@ -139,9 +141,11 @@ Future<void> rotationIntegration() async {
   await probe.entered.future;
   await lab.cancel();await pending;
   final next=SearchRotation(data).order(candidates,'wifi',(s)=>s.id,now);
-  // A metered group holds six candidates, so ids 1-6 were started before the cancel.
-  check(next.first.id=='7','Cancelled search consumed unstarted groups or lost progress');
-  check(next.take(24).last.id=='30','Rotation did not advance beyond the shortlist');
+  // CandidateConfig caps one Xray instance at twelve entries. A sixteen-item
+  // metered batch is split into groups of eight; cancellation during the first
+  // group must not consume the second half.
+  check(next.first.id=='9','Cancelled search consumed unstarted groups or lost progress');
+  check(next.take(22).last.id=='30','Rotation did not advance beyond the attempted group');
   final speedHost=Host(), speedProbe=RecoveringSpeedProbe();
   final results=await CandidateLab(speedHost,probe:speedProbe).run(
     candidates.take(6).toList(),deep:false,metered:true,target:1000000,
@@ -197,6 +201,18 @@ class AlwaysFailProbe extends NetworkAnalyzer {
   @override Future<int> https(Uri uri,{int? proxyPort,int bytes=0,int maxBytes=4096,
       Duration timeout=const Duration(seconds:6)}) async => throw const SocketException('dead fixture');
 }
+class LaterControlPassProbe extends NetworkAnalyzer {
+  final hosts=<String>[];
+  @override Future<int> https(Uri uri,{int? proxyPort,int bytes=0,int maxBytes=4096,
+      Duration timeout=const Duration(seconds:6)}) async {
+    hosts.add(uri.host);
+    if(uri.host=='www.gstatic.com' || uri.host=='cp.cloudflare.com') {
+      throw const SocketException('first controls blocked');
+    }
+    await Future<void>.delayed(const Duration(milliseconds:1));
+    return 18;
+  }
+}
 Future<List<CandidateResult>> firstWinsRun(Host host,NetworkAnalyzer probe) =>
   CandidateLab(host,probe:probe).run([fixture(1),fixture(2),fixture(3)],deep:false,metered:true,
     target:1000000,firstWins:true,routeValid:()async=>true,status:(_){});
@@ -218,6 +234,15 @@ Future<void> firstWinsLab() async {
   results=await firstWinsRun(host,AlwaysFailProbe());
   check(results.length==3 && results.every((r)=>r.error?.startsWith('HTTPS через прокси:')==true),
     'Failures were not reported when nothing passed');
+  // Expanded quick mode must wait for all four controls: the first two
+  // destinations can be blocked while a later independent destination works.
+  host=Host();
+  final later=LaterControlPassProbe();
+  results=await CandidateLab(host,probe:later).run([fixture(1)],deep:false,metered:true,
+    target:1000000,firstWins:true,routeValid:()async=>true,status:(_){});
+  check(later.hosts.length==4 && results.length==1 && results.single.latencyMs==18,
+    'Expanded HTTPS race rejected a candidate before later controls answered '
+    '(hosts: ${later.hosts.join(',')}; results: ${results.map((r)=>'${r.server.id}:${r.latencyMs}:${r.error}').join('|')})');
 }
 class CountingHost extends Host {
   int lookups=0;
@@ -327,7 +352,8 @@ Future<void> main() async {
     'Direct network results did not adjust probe policy');
   check(report.jitterMs==50 && !report.report.contains('private-local-key'),'Profile privacy/jitter failed');
   final policy=SelectionPolicy.parse(File('assets/connection-policy.json').readAsStringSync());
-  check(policy.fastCandidates==12 && policy.deepSeconds==100,'Bundled policy mismatch');
+  check(policy.fastCandidates==48 && policy.deepCandidates==96 && policy.deepSeconds==100,
+    'Bundled policy mismatch: candidate limits or wait budget drifted');
   var rejected=false;
   try {SelectionPolicy.parse('{"schema":1,"region":"RU","version":1,"fastCandidates":10000}');}catch(_){rejected=true;}
   check(rejected,'Unbounded remote policy accepted');
