@@ -1468,6 +1468,7 @@ class VpnViewModel extends ChangeNotifier {
           !context.sameConnection(await _network()) || !live()) {
         reserveStatus = 'Резерв проверен, но преимущества недостаточно · возврат к прежнему профилю';
         await restorePrevious();
+        reserveStatus = 'Прежний профиль восстановлен';
         return;
       }
       _handoverPolicy.beginSwitch(now);
