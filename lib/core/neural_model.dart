@@ -38,6 +38,11 @@ class NeuralModel {
 
   static double _sigmoid(double value) =>
       1 / (1 + exp(-value.clamp(-30.0, 30.0)));
+  static double _tanh(double value) {
+    final bounded = value.clamp(-10.0, 10.0);
+    final e = exp(2 * bounded);
+    return (e - 1) / (e + 1);
+  }
 
   List<double> _forward(Map<int, double> x) {
     final hidden = List<double>.filled(hiddenUnits, 0);
@@ -47,7 +52,7 @@ class NeuralModel {
         sum += (_hidden[unit][entry.key] ??
             _initialFeature(entry.key, unit)) * entry.value;
       }
-      hidden[unit] = tanh(sum);
+      hidden[unit] = _tanh(sum);
     }
     return hidden;
   }
