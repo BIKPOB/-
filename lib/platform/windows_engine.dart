@@ -175,14 +175,19 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       throw StateError('Очистите исключения сайтов перед переключением на WireGuard');
     }
     _preResolvedEndpoints = {};
-    for (final profile in [previous, server]) {
-      final parsed = ProfilePolicy.parse(profile.profile);
-      if (parsed.protocol == 'wireguard') continue;
-      final addresses = await InternetAddress.lookup(parsed.host)
-          .timeout(const Duration(seconds: 8));
-      if (addresses.isEmpty) throw StateError('DNS сервера недоступен до установки WFP gate');
-      _preResolvedEndpoints[profile.profile] =
-          addresses.firstWhere((a) => a.type == InternetAddressType.IPv4, orElse: () => addresses.first).address;
+    try {
+      for (final profile in [previous, server]) {
+        final parsed = ProfilePolicy.parse(profile.profile);
+        if (parsed.protocol == 'wireguard') continue;
+        final addresses = await InternetAddress.lookup(parsed.host)
+            .timeout(const Duration(seconds: 8));
+        if (addresses.isEmpty) throw StateError('DNS сервера недоступен до установки WFP gate');
+        _preResolvedEndpoints[profile.profile] =
+            addresses.firstWhere((a) => a.type == InternetAddressType.IPv4, orElse: () => addresses.first).address;
+      }
+    } catch (_) {
+      _preResolvedEndpoints = {};
+      rethrow;
     }
     try {
       await _installWfpGate();
