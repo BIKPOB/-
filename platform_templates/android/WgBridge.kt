@@ -143,8 +143,14 @@ class WgController(private val context: Context,
                 }
             } catch (_: LinkageError) {
                 main.post { if (token == reconfigureGeneration) result.error("WG_RECONFIGURE", "Ошибка нативного движка при смене профиля", null) }
-            } catch (_: Exception) {
-                main.post { if (token == reconfigureGeneration) result.error("WG_RECONFIGURE", "Движок не принял новую конфигурацию; текущий туннель сохранён", null) }
+            } catch (error: Exception) {
+                val detail = error.message.orEmpty()
+                val message = if (detail.contains("could not be restored", ignoreCase = true)) {
+                    "Откат WireGuard/AWG не подтверждён. Состояние туннеля требует проверки."
+                } else {
+                    "Движок отклонил новый профиль; прежняя конфигурация должна остаться активной."
+                }
+                main.post { if (token == reconfigureGeneration) result.error("WG_RECONFIGURE", message, null) }
             }
         }
     }
