@@ -56,6 +56,15 @@ class ConnectionStrategy {
       limit: deep ? deepTunnelLimit : quickTunnelLimit);
   }
 
+  /// TCP refusal is a hard rejection only for TCP transports. UDP profiles
+  /// (including WireGuard) require a real tunnel handshake and are not filtered.
+  static Set<String> tcpPreflightFailures(
+      Iterable<VpnServer> candidates, Map<String, HealthResult> health) => {
+    for (final server in candidates)
+      if (server.transport == 'tcp' && health[server.id]?.state == Reachability.unreachable)
+        profileKey(server),
+  };
+
   static bool protectedVless(VpnServer server) {
     if (server.protocol != 'vless') return false;
     final security = Uri.tryParse(server.profile)?.queryParameters['security'];
