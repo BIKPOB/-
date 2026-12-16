@@ -20,7 +20,7 @@ void main() {
       'vless://12345678-1234-1234-1234-123456789abc@c.example:443?security=tls\n'
       'ss://aes-128-gcm:secret@d.example:443').servers;
     final selected = ConnectionStrategy.select(servers, limit: 3, priority: (_) => 0);
-    expect(selected.map((s) => s.host), ['a.example', 'd.example', 'b.example']);
+    expect(selected.map((s) => s.host), ['a.example', 'b.example', 'd.example']);
     final proven = ConnectionStrategy.select(servers, limit: 1,
       priority: (s) => s.host == 'd.example' ? 1 : 0);
     expect(proven.single.host, 'd.example');
@@ -66,7 +66,7 @@ void main() {
     expect(deep.length, 32);
     expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 32);
   });
-  test('restored protocol groups order WireGuard then Shadowsocks then VLESS', () {
+  test('protocol queues are interleaved within the same priority tier', () {
     final proxies = PublicCatalog.parse(
       'vless://12345678-1234-1234-1234-123456789abc@vless.example:443?security=tls\n'
       'ss://aes-128-gcm:secret@ss.example:443').servers;
@@ -77,6 +77,17 @@ void main() {
       [proxies.first], [...proxies, wireguard],
       deep:false, priority:(_) => 0);
     expect(queue.map((s) => s.protocol), ['wireguard','shadowsocks','vless']);
+  });
+
+  test('deep tunnel queue does not spend all attempts on one proxy protocol', () {
+    final pool = PublicCatalog.parse(
+      [for (var i = 0; i < 12; i++) 'ss://aes-128-gcm:secret@ss$i.example:443',
+       for (var i = 0; i < 12; i++) 'vless://12345678-1234-1234-1234-123456789abc@vless$i.example:443?security=tls'].join('\\n')).servers;
+    final queue = ConnectionStrategy.tunnelQueue([], pool,
+      deep:true, priority:(_) => 0);
+    expect(queue.take(8).map((s) => s.protocol),
+      ['shadowsocks','vless','shadowsocks','vless','shadowsocks','vless','shadowsocks','vless']);
+  });
   });
 
   test('Xray reason does not expose log credentials or addresses', () {
