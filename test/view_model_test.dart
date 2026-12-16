@@ -26,7 +26,7 @@ const server = VpnServer(id: 'fixture', name: 'fixture', country: 'Test', countr
   protocol: 'vless', profile: 'vless://12345678-1234-1234-1234-123456789abc@8.8.8.8:443?security=tls');
 
 class MemoryProfiles extends ProfileStore {
-  String? selector, attempts, networkLab;
+  String? selector, attempts, networkLab, protocolHealth;
   @override Future<String?> loadNetworkLab() async => networkLab;
   @override Future<void> saveNetworkLab(String value) async {networkLab=value;}
   @override Future<String?> loadAttempts() async => attempts;
@@ -34,6 +34,8 @@ class MemoryProfiles extends ProfileStore {
   @override Future<List<VpnServer>> load() async => [server];
   @override Future<String?> loadSelector() async => selector;
   @override Future<void> saveSelector(String value) async { selector = value; }
+  @override Future<String?> loadProtocolHealth() async => protocolHealth;
+  @override Future<void> saveProtocolHealth(String value) async { protocolHealth = value; }
   @override Future<void> save(List<VpnServer> servers) async {}
   @override Future<Credentials?> credentials(String id) async => null;
 }
@@ -889,6 +891,51 @@ void main() {
       await vm.checkServerHealth();
       expect(lab.calls,2,reason:'New network requires a new protocol handshake');
     } finally { vm.dispose(); await engine.dispose(); }
+  });
+  test('verified HTTPS health cache survives restart only on the same network', () async {
+    final profiles = MemoryProfiles();
+    final firstEngine = ProxyLabEngine();
+    final firstLab = HealthLabFixture(firstEngine);
+    final first = VpnViewModel(firstEngine, profiles, ServerMonitor(),
+      healthLabFactory: (_) => firstLab, networkAnalyzer: CountingNetworkAnalyzer(),
+      baselineMonitor: IdleBaselineMonitor(),
+      catalogLoader: () async => const PublicCatalogResult([], false, 0),
+      networkReader: () async => 'wifi');
+    try {
+      await first.initialize();
+      await first.checkServerHealth();
+      expect(firstLab.calls, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(profiles.protocolHealth, contains('"networkKey"'));
+      expect(profiles.protocolHealth, contains('"HTTPS через сервер"'));
+    } finally { first.dispose(); await firstEngine.dispose(); }
+
+    final secondEngine = ProxyLabEngine();
+    final secondLab = HealthLabFixture(secondEngine);
+    final second = VpnViewModel(secondEngine, profiles, ServerMonitor(),
+      healthLabFactory: (_) => secondLab, networkAnalyzer: CountingNetworkAnalyzer(),
+      baselineMonitor: IdleBaselineMonitor(),
+      catalogLoader: () async => const PublicCatalogResult([], false, 0),
+      networkReader: () async => 'wifi');
+    try {
+      await second.initialize();
+      await second.checkServerHealth();
+      expect(secondLab.calls, 0, reason: 'Fresh HTTPS evidence should be restored from encrypted storage');
+      expect(second.serverHealth(server)?.protocolVerified, isTrue);
+    } finally { second.dispose(); await secondEngine.dispose(); }
+
+    final changedEngine = ProxyLabEngine();
+    final changedLab = HealthLabFixture(changedEngine);
+    final changed = VpnViewModel(changedEngine, profiles, ServerMonitor(),
+      healthLabFactory: (_) => changedLab, networkAnalyzer: CountingNetworkAnalyzer(),
+      baselineMonitor: IdleBaselineMonitor(),
+      catalogLoader: () async => const PublicCatalogResult([], false, 0),
+      networkReader: () async => 'mobile');
+    try {
+      await changed.initialize();
+      await changed.checkServerHealth();
+      expect(changedLab.calls, 1, reason: 'A different physical network must be measured again');
+    } finally { changed.dispose(); await changedEngine.dispose(); }
   });
   test('background probe budget exhaustion is unmeasured, not unreachable', () async {
     final engine = ProxyLabEngine();
