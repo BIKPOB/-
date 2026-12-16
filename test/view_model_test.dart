@@ -265,6 +265,13 @@ class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost, 
   @override Future<void> startReserveCandidates(String configuration) async {}
   @override Future<void> stopCandidates() async {}
 }
+class TrafficUiEngine extends ReserveEngine {
+  int reads = 0;
+  @override Future<TrafficCounters?> readTraffic() async {
+    reads++;
+    return TrafficCounters(reads * 4096, reads * 2048);
+  }
+}
 mixin WindowsReserveHandover on ReserveEngine implements NativeHandoverHost, TrafficGateHost {
   bool _gateActive = false, _nativeCancelled = false;
   @override bool get trafficGateActive => _gateActive;
@@ -377,6 +384,26 @@ class StalledSearchEngine extends ControlledEngine {
   @override Future<void> connect(VpnServer server, Credentials? credentials) async { connects++; }
 }
 void main() {
+  test('live throughput is sampled while Smart Idle is disabled', () async {
+    final engine = TrafficUiEngine();
+    final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(),
+      baselineMonitor: IdleBaselineMonitor(),
+      catalogLoader: () async => const PublicCatalogResult([], false, 0));
+    try {
+      await vm.initialize();
+      vm.select(server.id);
+      await vm.connect(null);
+      await Future<void>.delayed(const Duration(milliseconds: 2300));
+      expect(engine.reads, greaterThanOrEqualTo(2));
+      expect(vm.traffic.download, greaterThan(0));
+      expect(vm.traffic.upload, greaterThan(0));
+      await vm.disconnect();
+    } finally {
+      vm.dispose();
+      await engine.dispose();
+    }
+  });
+
   test('deep recovery preserves first HTTPS tunnel without speed download or reconnect', () async {
     final engine=HttpsOnlyQuickEngine(), access=CountingAccessMonitor();
     final profiles=MemoryProfiles();
