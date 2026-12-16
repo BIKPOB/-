@@ -1898,6 +1898,9 @@ class VpnViewModel extends ChangeNotifier {
       }
       await engine.initialize();
       try { networkContext = await _network(); } catch (_) { /* Metadata is optional. */ }
+      // Seed the connection identity before restoring health. Otherwise the first
+      // background sweep sees a null previous context and clears the valid cache.
+      _healthContext = networkContext;
       // Restore only fresh HTTPS observations from the same network. The cache
       // lives in encrypted storage; profile keys never enter diagnostics or logs.
       try {
