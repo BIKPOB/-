@@ -775,8 +775,9 @@ class VpnViewModel extends ChangeNotifier {
       int priorityRaw(VpnServer server) {
         if (_searchRecovery && recoveryHistory.worked(server,context,rankingTime)) return 1;
         if (_healthContext?.sameConnection(context) == true && serverHealth(server)?.protocolVerified == true) return 1;
-        final speed = _selector.recentSpeed(server, context, now:rankingTime);
-        if (!_searchRecovery && _requiresSpeed && speed > 0 && speed < targetBytesPerSecond) return -1;
+        final forecast = _selector.speedForecast(server, context, now:rankingTime);
+        if (!_searchRecovery && _requiresSpeed && forecast.samples >= 2 &&
+            forecast.lowerBound < targetBytesPerSecond) return -1;
         return _selector.recentPriority(server, context, now:rankingTime);
       }
       // Inside one round these values are constant per server. Computing them per
@@ -784,12 +785,13 @@ class VpnViewModel extends ChangeNotifier {
       final priorityCache = <String, int>{};
       final experienceCache = <String, double>{};
       final speedCache = <String, int>{};
+      final forecastCache = <String, ({int median, int lowerBound, double stability, double confidence, int samples})>{};
       final sourceCache = <String, double>{};
       final modelCache = <String, double>{};
       final featureCache = <String, int>{};
       final favourReality = _dpi?.fresh(context, rankingTime) == true && _dpi!.verdict == DpiVerdict.detected;
       void clearRankCaches() {
-        priorityCache.clear(); experienceCache.clear(); speedCache.clear();
+        priorityCache.clear(); experienceCache.clear(); speedCache.clear(); forecastCache.clear();
         sourceCache.clear(); modelCache.clear(); featureCache.clear();
       }
       // Learned property score in 2% steps, so near-equal scores fall through to later tie-breakers.
@@ -798,8 +800,22 @@ class VpnViewModel extends ChangeNotifier {
       int priority(VpnServer s) => priorityCache.putIfAbsent(s.id, () => priorityRaw(s));
       double experienceOf(VpnServer s) => experienceCache.putIfAbsent(s.id,
           () => _selector.experienceScore(s, context, now:rankingTime));
-      int speedOf(VpnServer s) => speedCache.putIfAbsent(s.id,
-          () => _selector.recentSpeed(s, context, now:rankingTime));
+      int speedOf(VpnServer s) => speedCache.putIfAbsent(s.id, () {
+        final forecast = forecastOf(s);
+        return forecast.samples >= 2 ? forecast.lowerBound :
+            _selector.recentSpeed(s, context, now:rankingTime);
+      });
+      ({int median, int lowerBound, double stability, double confidence, int samples})
+          forecastOf(VpnServer s) => forecastCache.putIfAbsent(s.id,
+            () => _selector.speedForecast(s, context, now:rankingTime));
+      double forecastScore(VpnServer s) {
+        final forecast = forecastOf(s);
+        if (forecast.samples < 2) return .5; // no predictive evidence: keep exploring
+        final throughput = min(1.25,
+            forecast.lowerBound / max(1, targetBytesPerSecond));
+        return .65 * throughput.clamp(0.0, 1.0) +
+            .25 * forecast.stability + .10 * forecast.confidence;
+      }
       double sourceScore(VpnServer s) => sourceCache.putIfAbsent(s.id,
           () => _selector.sourceReliability.estimate(s, context, now:rankingTime).optimistic);
       double modelScore(VpnServer s, int? rtt) => modelCache.putIfAbsent('${s.id}|${rtt ?? -1}',
@@ -818,6 +834,10 @@ class VpnViewModel extends ChangeNotifier {
         if (adaptiveRankingEnabled) {
           final sourceRank = sourceScore(b).compareTo(sourceScore(a));
           if (sourceRank != 0) return sourceRank;
+          // Prefer the conservative lower-bound forecast only when both the
+          // profile and current network have repeated real-TUN measurements.
+          final predicted = forecastScore(b).compareTo(forecastScore(a));
+          if (predicted != 0) return predicted;
         }
         // Once the on-device model has real VPN-confirmed samples, let its
         // network/protocol/latency prediction participate before generic
