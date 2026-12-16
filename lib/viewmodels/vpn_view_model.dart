@@ -1898,6 +1898,32 @@ class VpnViewModel extends ChangeNotifier {
       }
       await engine.initialize();
       try { networkContext = await _network(); } catch (_) { /* Metadata is optional. */ }
+      // Restore only fresh HTTPS observations from the same network. The cache
+      // lives in encrypted storage; profile keys never enter diagnostics or logs.
+      try {
+        final rawHealth = await store.loadProtocolHealth();
+        if (rawHealth != null && networkContext.environmentKey.isNotEmpty) {
+          final cache = Map<String, dynamic>.from(jsonDecode(rawHealth) as Map);
+          if (cache['networkKey'] == networkContext.environmentKey &&
+              cache['entries'] is Map) {
+            final entries = Map<String, dynamic>.from(cache['entries'] as Map);
+            for (final entry in entries.entries) {
+              final row = Map<String, dynamic>.from(entry.value as Map);
+              final checkedAt = DateTime.tryParse(row['checkedAt']?.toString() ?? '');
+              final stateName = row['state']?.toString();
+              final state = Reachability.values.where((value) => value.name == stateName)
+                  .firstOrNull;
+              if (checkedAt == null || state == null ||
+                  (state != Reachability.reachable && state != Reachability.unreachable)) continue;
+              final result = HealthResult(state, (row['milliseconds'] as num?)?.toInt(),
+                  row['method']?.toString() ?? '', checkedAt);
+              if (!ProtocolHealthPolicy.needsProbe(result, DateTime.now())) {
+                _protocolHealth[entry.key] = result;
+              }
+            }
+          }
+        }
+      } catch (_) { /* Invalid or obsolete cache is ignored safely. */ }
       ready = true;
       // Warm every restored source group on Windows, where there is no Android JobScheduler.
       // The first quick
@@ -1968,6 +1994,29 @@ class VpnViewModel extends ChangeNotifier {
       state == ConnectionState.connected && internetVerified &&
       engine is ReserveCandidateHost && activeServer?.protocol != 'wireguard' &&
       !_stopping;
+  Future<void> _saveProtocolHealth() async {
+    final networkKey = networkContext.environmentKey;
+    if (networkKey.isEmpty) return;
+    final entries = <String, dynamic>{};
+    for (final entry in _protocolHealth.entries) {
+      final value = entry.value;
+      if (value.checkedAt == null ||
+          (value.state != Reachability.reachable && value.state != Reachability.unreachable)) continue;
+      entries[entry.key] = {
+        'state': value.state.name,
+        'milliseconds': value.milliseconds,
+        'method': value.method,
+        'checkedAt': value.checkedAt!.toUtc().toIso8601String(),
+      };
+    }
+    try {
+      await store.saveProtocolHealth(jsonEncode({
+        'networkKey': networkKey,
+        'savedAt': DateTime.now().toUtc().toIso8601String(),
+        'entries': entries,
+      }));
+    } catch (_) { /* Health caching must never block a VPN connection. */ }
+  }
   void _scheduleBackgroundPreflight({bool immediate = false}) {
     _backgroundTimer?.cancel();
     if ((!_foreground && !_desktop) || _disposed || !ready || autoSelecting || busy || _reserveBusy ||
@@ -2004,12 +2053,24 @@ class VpnViewModel extends ChangeNotifier {
           _protocolHealth.clear(); _backgroundHealth.clear(); health.clear();
         }
         _healthContext = context;
+        networkContext = context;
         _healthCatalog ??= (await _quickCatalogLoader()).servers;
         if (!live()) return;
         final unique = <String,VpnServer>{};
         for (final server in [..._imports,..._healthCatalog!]) {
           unique.putIfAbsent(ConnectionStrategy.profileKey(server),()=>server);
         }
+        // Rehydrate aliases from the encrypted cache so the first quick search
+        // after an app restart can reuse still-fresh HTTPS observations.
+        for (final server in unique.values) {
+          final cached = _protocolHealth[ConnectionStrategy.profileKey(server)];
+          if (cached != null && !ProtocolHealthPolicy.needsProbe(cached, DateTime.now())) {
+            health[server.id] = cached;
+            _backgroundHealth[server.id] = cached;
+          }
+        }
+        _backgroundMeasuredAt = DateTime.now();
+        _backgroundContext = context;
         final now = DateTime.now();
         final candidates = <VpnServer>[];
         for (final entry in unique.entries) {
@@ -2094,6 +2155,7 @@ class VpnViewModel extends ChangeNotifier {
           }
         }
         _backgroundContext = context; _backgroundMeasuredAt = DateTime.now();
+        unawaited(_saveProtocolHealth());
         backgroundChecked += batch.length;
         backgroundStatus = 'HTTPS через сервер: $backgroundChecked/$backgroundTotal · подтверждено ${_protocolHealth.values.where((v)=>v.protocolVerified).length}';
       } catch (_) {
