@@ -85,7 +85,7 @@ static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& 
         FWPM_FILTER_CONDITION0 condition{};
         condition.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
         condition.matchType = FWP_MATCH_NOT_EQUAL;
-        condition.conditionValue.type = FWP_V4_ADDR_AND_MASK;
+        condition.conditionValue.type = FWP_V4_ADDR_MASK;
         condition.conditionValue.v4AddrMask = &address;
         conditions.push_back(condition);
     }
@@ -93,7 +93,7 @@ static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& 
         FWPM_FILTER_CONDITION0 condition{};
         condition.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
         condition.matchType = FWP_MATCH_NOT_EQUAL;
-        condition.conditionValue.type = FWP_V6_ADDR_AND_MASK;
+        condition.conditionValue.type = FWP_V6_ADDR_MASK;
         condition.conditionValue.v6AddrMask = &address;
         conditions.push_back(condition);
     }
