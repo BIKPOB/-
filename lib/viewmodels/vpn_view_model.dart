@@ -961,12 +961,12 @@ class VpnViewModel extends ChangeNotifier {
       }
       if (!context.sameConnection(await _network())) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
       if (cancelled()) return;
-      final failedPreflight = candidates.where((s) =>
-        s.transport == 'tcp' && latency[s.id]?.state == Reachability.unreachable).toList();
-      final skippedTcp = failedPreflight.length;
       final preflightRejected = widePrefilter
-          ? failedPreflight.map(ConnectionStrategy.profileKey).toSet()
+          ? ConnectionStrategy.tcpPreflightFailures(candidates, latency)
           : <String>{};
+      final failedPreflight = candidates.where((s) =>
+        preflightRejected.contains(ConnectionStrategy.profileKey(s))).toList();
+      final skippedTcp = failedPreflight.length;
       for (final server in failedPreflight) {
         _selector.record(server, context, 'preflight_unreachable');
       }
