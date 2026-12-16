@@ -11,7 +11,10 @@ import 'resolve_cache.dart';
 import 'selection_policy.dart';
 
 class CandidateResult {
-  const CandidateResult(this.server, this.latencyMs, this.speeds, this.error);
+  const CandidateResult(this.server, this.latencyMs, this.speeds, this.error, {this.terminalFailure = false});
+  /// Malformed profiles and unresolved endpoints cannot work in this round.
+  /// HTTPS failures remain inconclusive and are deliberately not terminal.
+  final bool terminalFailure;
   final VpnServer server;
   final int? latencyMs;
   final List<int> speeds;
@@ -196,7 +199,7 @@ class CandidateLab {
             ProxyProfile.parse(s.profile);
           } catch(e) {
             // An unparsable profile is rejected here, before it can cost a core start.
-            if(live()) record(CandidateResult(s,null,[], 'Профиль не разобран: ${e.runtimeType}'));
+            if(live()) record(CandidateResult(s,null,[], 'Профиль не разобран: ${e.runtimeType}', terminalFailure:true));
             return;
           }
           try {
@@ -206,7 +209,7 @@ class CandidateLab {
             final reservation=await ServerSocket.bind(InternetAddress.loopbackIPv4,0);
             final port=reservation.port;await reservation.close();
             if(live()) entries.add((server:s,endpoint:endpoint,port:port));
-          } catch(e) {if(live()) record(CandidateResult(s,null,[], 'Разрешение адреса: ${e.runtimeType}'));}
+          } catch(e) {if(live()) record(CandidateResult(s,null,[], 'Разрешение адреса: ${e.runtimeType}', terminalFailure:true));}
         }));
         if(entries.isEmpty || !live() || !await validRoute()) return;
         try {
