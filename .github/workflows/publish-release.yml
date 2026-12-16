@@ -42,8 +42,11 @@ jobs:
             r['head_repository']['full_name'] == os.environ['GH_REPO'] and r['conclusion'] == 'success']
           android = next((r for r in runs if r['name'] == 'Build Android APK'), None)
           windows = next((r for r in runs if r['name'] == 'Build Windows installer'), None)
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as f: f.write(f'ready={str(bool(android and windows)).lower()}\n')
-          if android and windows:
+          # Push/manual runs may not reuse a previous commit's successful artifacts.
+          current_invocation = os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run' or sha == os.environ['GITHUB_SHA']
+          ready = bool(android and windows and current_invocation)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f: f.write(f'ready={str(ready).lower()}\n')
+          if ready:
             with open(os.environ['GITHUB_ENV'], 'a') as f:
               f.write(f"SOURCE_SHA={sha}\nANDROID_RUN={android['id']}\nWINDOWS_RUN={windows['id']}\n")
           else:
