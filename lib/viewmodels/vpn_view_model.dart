@@ -961,10 +961,19 @@ class VpnViewModel extends ChangeNotifier {
       }
       if (!context.sameConnection(await _network())) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
       if (cancelled()) return;
-      final failedPreflight = candidates.where((s) => latency[s.id]?.state == Reachability.unreachable).toList();
+      final failedPreflight = candidates.where((s) =>
+        s.transport == 'tcp' && latency[s.id]?.state == Reachability.unreachable).toList();
       final skippedTcp = failedPreflight.length;
+      final preflightRejected = widePrefilter
+          ? failedPreflight.map(ConnectionStrategy.profileKey).toSet()
+          : <String>{};
       for (final server in failedPreflight) {
         _selector.record(server, context, 'preflight_unreachable');
+      }
+      // A fresh TCP refusal is a hard stop for TCP profiles in this round.
+      // UDP/WireGuard and non-TCP transports are never excluded by this test.
+      if (preflightRejected.isNotEmpty) {
+        candidates.removeWhere((s) => preflightRejected.contains(ConnectionStrategy.profileKey(s)));
       }
       clearRankCaches(); // the journal changed: recentPriority of these servers is now -1
       // Ten-minute scheduling cooldown, not a learning label or a permanent ban.
@@ -972,7 +981,7 @@ class VpnViewModel extends ChangeNotifier {
         try { await store.saveSelector(_selector.encode()); } catch (_) { }
         if (cancelled()) return;
       }
-      if (skippedTcp > 0) autoAttemptReports.add('TCP: $skippedTcp адресов не ответили при повторной проверке; оставлены в резерве для проверки туннеля. Это не доказывает блокировку.');
+      if (skippedTcp > 0) autoAttemptReports.add('TCP-предпроверка: $skippedTcp TCP-профилей исключено из текущего поиска; повторная проверка после периода охлаждения. UDP и другие транспорты не затронуты.');
       candidates.sort((a, b) => rank(a, b, latency));
       final mixed = [for (final tier in [1, 0, -1])
         ...ConnectionStrategy.select(
@@ -1085,17 +1094,22 @@ class VpnViewModel extends ChangeNotifier {
         clearRankCaches(); // proxy_verified results were just recorded and change priority()
         final usable=findings.where((f)=>_searchRecovery || quickFirstWins ? f.error == null && f.latencyMs != null : f.usable).toList();
         if (_searchRecovery || quickFirstWins) usable.sort((a,b)=>a.latencyMs!.compareTo(b.latencyMs!));
+        final terminalRejected = findings.where((f)=>f.terminalFailure)
+            .map((f)=>ConnectionStrategy.profileKey(f.server)).toSet();
+        final rankedFallback = mixed.where((s)=>!terminalRejected.contains(ConnectionStrategy.profileKey(s))).toList();
         ordered=ConnectionStrategy.tunnelQueue(
-          usable.map((f)=>f.server).toList(), _searchRecovery ? recoveryRanked : mixed, deep:deep, priority:priority,
-          screened: findings.where((f)=>quickFirstWins ? f.error != null : !f.usable).map((f)=>ConnectionStrategy.profileKey(f.server)).toSet());
+          usable.map((f)=>f.server).toList(), _searchRecovery ? recoveryRanked : rankedFallback,
+          deep:deep, priority:priority,
+          screened: findings.where((f)=>quickFirstWins ? f.error != null : !f.usable).map((f)=>ConnectionStrategy.profileKey(f.server)).toSet(),
+          excluded: terminalRejected);
         if (_searchRecovery) {
           final confirmed=usable.map((f)=>ConnectionStrategy.profileKey(f.server)).toSet();
           final failed=findings.where((f)=>f.error!=null).map((f)=>ConnectionStrategy.profileKey(f.server)).toSet();
           final seen=<String>{};
           ordered = [
             ...usable.map((f)=>f.server),
-            ...recoveryRanked.where((s)=>!confirmed.contains(ConnectionStrategy.profileKey(s)) && !failed.contains(ConnectionStrategy.profileKey(s))),
-            ...recoveryRanked.where((s)=>failed.contains(ConnectionStrategy.profileKey(s))),
+            ...recoveryRanked.where((s)=>!terminalRejected.contains(ConnectionStrategy.profileKey(s)) && !confirmed.contains(ConnectionStrategy.profileKey(s)) && !failed.contains(ConnectionStrategy.profileKey(s))),
+            ...recoveryRanked.where((s)=>!terminalRejected.contains(ConnectionStrategy.profileKey(s)) && failed.contains(ConnectionStrategy.profileKey(s))),
           ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 8 : 16).toList();
         }
         autoAttemptReports.add('Прокси: в выборке ${proxyPool.length}, результатов ${findings.length}, '
