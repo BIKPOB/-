@@ -95,6 +95,7 @@ void main() {
     expect(XrayFailure.explain('unrecognized SECRET'), isNull);
     expect(XrayFailure.isLocalRuntimeFailure('Xray завершился, код -1; VPN-адаптер или ресурс уже существует'), isTrue);
     expect(XrayFailure.isLocalRuntimeFailure('TLS handshake failed'), isFalse);
+    expect(XrayFailure.isLocalRuntimeFailure('Xray завершился, код -1; Ошибка запуска Xray'), isFalse);
   });
 }
 
