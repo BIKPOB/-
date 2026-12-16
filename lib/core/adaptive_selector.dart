@@ -273,7 +273,7 @@ class AdaptiveSelector {
     final lowerBound = sorted[((sorted.length - 1) * .25).floor()];
     final stability = sorted.first / max(1, sorted.last);
     return (median:median, lowerBound:lowerBound, stability:stability,
-      confidence:min(1.0, sorted.length / 3), samples:sorted.length);
+      confidence:min(1.0, sorted.length / 3).toDouble(), samples:sorted.length);
   }
 
   int recentSpeed(VpnServer server, NetworkContext context, {DateTime? now}) {
@@ -283,6 +283,7 @@ class AdaptiveSelector {
     for (final entry in _profileRows(id)) {
       final stamp = _journalStamp(entry);
       if (stamp == null || clock.isBefore(stamp) || clock.difference(stamp) >= const Duration(hours: 24)) return 0;
+      if (entry['outcome'] == 'proxy_verified') continue;
       if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable') return 0;
       return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);
     }
