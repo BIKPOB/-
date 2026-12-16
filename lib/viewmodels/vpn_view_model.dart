@@ -1914,7 +1914,9 @@ class VpnViewModel extends ChangeNotifier {
               final matches = Reachability.values.where((value) => value.name == stateName);
               final state = matches.isEmpty ? null : matches.first;
               if (checkedAt == null || state == null ||
-                  (state != Reachability.reachable && state != Reachability.unreachable)) continue;
+                  (state != Reachability.reachable && state != Reachability.unreachable)) {
+                continue;
+              }
               final result = HealthResult(state, (row['milliseconds'] as num?)?.toInt(),
                   row['method']?.toString() ?? '', checkedAt);
               if (!ProtocolHealthPolicy.needsProbe(result, DateTime.now())) {
