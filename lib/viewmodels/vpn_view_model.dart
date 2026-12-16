@@ -813,8 +813,8 @@ class VpnViewModel extends ChangeNotifier {
         if (forecast.samples < 2) return .5; // no predictive evidence: keep exploring
         final throughput = min(1.25,
             forecast.lowerBound / max(1, targetBytesPerSecond));
-        return .65 * throughput.clamp(0.0, 1.0) +
-            .25 * forecast.stability + .10 * forecast.confidence;
+        return (.65 * throughput.clamp(0.0, 1.0) +
+            .25 * forecast.stability + .10 * forecast.confidence).toDouble();
       }
       double sourceScore(VpnServer s) => sourceCache.putIfAbsent(s.id,
           () => _selector.sourceReliability.estimate(s, context, now:rankingTime).optimistic);
