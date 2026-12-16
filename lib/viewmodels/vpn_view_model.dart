@@ -1779,7 +1779,10 @@ class VpnViewModel extends ChangeNotifier {
     _trafficTimer?.cancel();
     final source = engine is TrafficSource ? engine as TrafficSource : null;
     final gatePending = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
-    if (_disposed || (!reserveEnabled && !gatePending) || !_reserveAllowed || state != ConnectionState.connected || source == null) {
+    // Live throughput is a UI feature, independent of Smart Idle/reserve eligibility.
+    // Keep sampling while connected on both desktop and Android; reserve policy
+    // remains separately gated below by reserveEnabled / trafficGateActive.
+    if (_disposed || state != ConnectionState.connected || source == null) {
       traffic.reset(); _idlePolicy.reset(); return;
     }
     final epoch = _connectionEpoch;
