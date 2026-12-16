@@ -19,8 +19,6 @@ class XrayFailure {
       'ошибка устройства vpn',
       'не удалось создать vpn-адаптер',
       'локальный порт уже занят',
-      'xray завершился, код',
-      'ошибка запуска xray',
     ];
     return markers.any(lower.contains);
   }
