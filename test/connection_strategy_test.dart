@@ -55,6 +55,17 @@ void main() {
     expect(ConnectionStrategy.tunnelQueue([], pool,
       deep: false, priority: (_) => 0).length, 10);
   });
+  test('TCP preflight rejects only TCP profiles and preserves UDP tunnel candidates', () {
+    final tcp = PublicCatalog.parse(
+      'vless://12345678-1234-1234-1234-123456789abc@tcp.example:443?security=tls').servers.single;
+    final udp = VpnServer(id:'wg',name:'WG',country:'Test',countryCode:'US',
+      host:'192.0.2.10',port:51820,transport:'udp',
+      profile:'[Interface]\\nPrivateKey = fixture',source:'test');
+    final failures = ConnectionStrategy.tcpPreflightFailures(
+      [tcp, udp], {tcp.id: const HealthResult(Reachability.unreachable)});
+    expect(failures, {ConnectionStrategy.profileKey(tcp)});
+    expect(failures.contains(ConnectionStrategy.profileKey(udp)), isFalse);
+  });
   test('terminally excluded candidates never enter the tunnel fallback queue', () {
     final pool = PublicCatalog.parse([for (var i = 0; i < 5; i++)
       'vless://12345678-1234-1234-1234-123456789abc@node$i.example:443?security=tls'].join('\n')).servers;
