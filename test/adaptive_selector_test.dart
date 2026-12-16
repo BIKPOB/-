@@ -223,6 +223,21 @@ void main() {
     expect(copy.score(server, 'wifi', 50), model.score(server, 'wifi', 50));
     expect(AdaptiveSelector.decode('broken').samples, 0);
   });
+  test('corrupt v4 model preserves validated VPN proofs and journal', () {
+    final original = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi', session: 'home');
+    final now = DateTime.utc(2026, 12, 16, 10);
+    original.record(server, wifi, 'usable', verifiedLatencyMs: 65, now: now);
+    original.observe(server, 'wifi', 65, success: true, context: wifi);
+    final encoded = jsonDecode(original.encode()) as Map<String, dynamic>;
+    encoded['model'] = {'version': 999, 'hidden': 'corrupt'};
+    final restored = AdaptiveSelector.decode(jsonEncode(encoded));
+    expect(restored.journal.length, 1);
+    expect(restored.workedBefore(server, wifi, now: now), isTrue);
+    expect(restored.recentPriority(server, wifi, now: now), 1);
+    expect(restored.samples, 0);
+    expect(restored.score(server, 'wifi', 65, context: wifi), inInclusiveRange(0, 1));
+  });
   test('version-3 learning state migrates history but resets incompatible linear weights', () {
     final base = AdaptiveSelector();
     const wifi = NetworkContext(type: 'wifi');

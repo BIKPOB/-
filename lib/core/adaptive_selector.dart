@@ -316,8 +316,9 @@ class AdaptiveSelector {
       if (version != 2 && version != 3 && version != 4) return selector;
       NeuralModel? restored;
       if (version == 4) {
+        // A damaged model must not erase independently validated connection
+        // evidence. Fall back to a cold model and keep the journal/proofs.
         restored = NeuralModel.fromJson(j['model']);
-        if (restored == null) return selector;
       } else if (version == 2) {
         // Validate the legacy dense network before retaining its journal.
         final oldHidden = (j['hidden'] as List).map((r) =>
@@ -369,9 +370,11 @@ class AdaptiveSelector {
       selector.sourceReliability = SourceReliability.decode(j['sourceReliability']);
       selector.model = restored ?? NeuralModel();
       selector.history.addAll(parsed);
-      // Versions 2 and 3 keep their journal/history, but start the new model
-      // cold because their old dense/linear weights are not compatible.
-      selector.samples = version == 4 ? (j['samples'] as int? ?? 0) : 0;
+      // Samples describe the restored weights, not the retained journal.
+      // Do not claim training progress when the serialized model was rejected.
+      final sampleCount = j['samples'];
+      selector.samples = version == 4 && restored != null &&
+          sampleCount is int && sampleCount >= 0 ? sampleCount : 0;
     } catch (_) {
       return AdaptiveSelector();
     }
