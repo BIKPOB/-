@@ -71,16 +71,18 @@ counters are now included in idle observation, but the Xray reserve engine is
 not used to replace an active Android AmneziaWG tunnel. Windows continues
 observing the TUN interface while the window is minimized.
 
-The current reserve candidate engine is Xray-based and supports VLESS and
-Shadowsocks. Android uses a TUN-preserving native Xray core swap for these
-protocols. Android AmneziaWG/WireGuard traffic is now observed for idle state,
-but cannot use that Xray swap; native in-place WireGuard peer reconfiguration
-is still required. On Windows, the independent Xray candidate process can now
-be bound to the physical interface while an AmneziaWG tunnel is active, so
-reserve candidates can be checked without stopping the active tunnel.
-Automatic Windows handover remains explicitly blocked until a WFP-backed
-transactional packet gate is implemented and validated. The Android
-retained-TUN mechanism is not claimed for Windows.
+The reserve candidate engine is Xray-based and supports VLESS and Shadowsocks.
+Android uses a TUN-preserving native Xray core swap for these protocols.
+Android AmneziaWG/WireGuard traffic is observed for idle state and the native
+WG/AWG backend supports same-engine peer reconfiguration when TUN topology is
+unchanged; it does not migrate between Xray and WG/AWG. On Windows, the
+independent Xray candidate process can be bound to the physical interface
+while an AmneziaWG tunnel is active, so reserve candidates can be checked
+without stopping the active tunnel.
+Windows handover now uses the native persistent WFP transaction gate described
+below. CI smoke tests cover new and established direct flows, helper termination,
+and cleanup. Real Windows network-transition and recovery tests are still
+required; the Android retained-TUN mechanism is not claimed for Windows.
 
 ## Android native handover sequence
 
@@ -160,9 +162,9 @@ forced helper termination, and can be explicitly cleaned up. It still does not
 replace real Windows network-transition tests or prove behavior if an external
 administrator/firewall product removes WFP objects.
 
-Both implementations are under review in separate PRs. They are not production
-verified until their current CI runs pass and real-device tests confirm
-handshake, HTTPS/DNS, IPv4/IPv6 behavior, rollback and network changes.
+Both implementations are integrated in the 1.1.1 source and their automated
+CI checks pass. They are not yet field-verified: real-device/real-PC tests must
+confirm handshake, HTTPS/DNS, IPv4/IPv6 behavior, rollback and network changes.
 
 ## Initial tuning values
 
