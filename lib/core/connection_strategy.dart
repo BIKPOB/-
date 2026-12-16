@@ -22,6 +22,13 @@ class ConnectionStrategy {
     final result = <VpnServer>[];
     const knownProtocols = ['wireguard', 'shadowsocks', 'vless'];
     for (final tier in [1, 0, -1]) {
+      // A proxy-verified candidate is the best immediate TUN test, regardless
+      // of protocol. Keep these ahead of exploration within the same evidence tier.
+      for (final server in candidates.where((s) =>
+          priority(s) == tier && preferred.contains(profileKey(s)))) {
+        if (seen.add(profileKey(server))) result.add(server);
+      }
+      if (limit != null && result.length >= limit) return result.take(limit).toList();
       final protocols = <String>[
         ...knownProtocols,
         ...candidates
