@@ -69,8 +69,8 @@ static DWORD AddBlockFilter(HANDLE engine, const GUID& layer, const GUID& key,
 
 static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& key,
                                   const NET_LUID& interfaceLuid,
-                                  const std::vector<FWP_V4_ADDR_MASK>& allowedV4,
-                                  const std::vector<FWP_V6_ADDR_MASK>& allowedV6) {
+                                  const std::vector<FWP_V4_ADDR_AND_MASK>& allowedV4,
+                                  const std::vector<FWP_V6_ADDR_AND_MASK>& allowedV6) {
     std::vector<FWPM_FILTER_CONDITION0> conditions;
     FWPM_FILTER_CONDITION0 local{};
     local.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
@@ -79,13 +79,13 @@ static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& 
     local.conditionValue.uint64 = const_cast<UINT64*>(&interfaceLuid.Value);
     conditions.push_back(local);
 
-    std::vector<FWP_V4_ADDR_MASK> v4 = allowedV4;
-    std::vector<FWP_V6_ADDR_MASK> v6 = allowedV6;
+    std::vector<FWP_V4_ADDR_AND_MASK> v4 = allowedV4;
+    std::vector<FWP_V6_ADDR_AND_MASK> v6 = allowedV6;
     for (auto& address : v4) {
         FWPM_FILTER_CONDITION0 condition{};
         condition.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
         condition.matchType = FWP_MATCH_NOT_EQUAL;
-        condition.conditionValue.type = FWP_V4_ADDR_MASK;
+        condition.conditionValue.type = FWP_V4_ADDR_AND_MASK;
         condition.conditionValue.v4AddrMask = &address;
         conditions.push_back(condition);
     }
@@ -93,7 +93,7 @@ static DWORD AddPacketBlockFilter(HANDLE engine, const GUID& layer, const GUID& 
         FWPM_FILTER_CONDITION0 condition{};
         condition.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
         condition.matchType = FWP_MATCH_NOT_EQUAL;
-        condition.conditionValue.type = FWP_V6_ADDR_MASK;
+        condition.conditionValue.type = FWP_V6_ADDR_AND_MASK;
         condition.conditionValue.v6AddrMask = &address;
         conditions.push_back(condition);
     }
@@ -229,12 +229,12 @@ int wmain(int argc, wchar_t** argv) {
     if (interfaceIndices.empty() || allowedPaths.empty() || allowedAddresses.empty())
         return Fail(L"missing interface, allowed engine, or tunnel endpoint", ERROR_INVALID_PARAMETER);
 
-    std::vector<FWP_V4_ADDR_MASK> allowedV4;
-    std::vector<FWP_V6_ADDR_MASK> allowedV6;
+    std::vector<FWP_V4_ADDR_AND_MASK> allowedV4;
+    std::vector<FWP_V6_ADDR_AND_MASK> allowedV6;
     for (const auto& text : allowedAddresses) {
         IN_ADDR v4{};
         if (InetPtonW(AF_INET, text.c_str(), &v4) == 1) {
-            FWP_V4_ADDR_MASK mask{};
+            FWP_V4_ADDR_AND_MASK mask{};
             mask.addr = v4.S_un.S_addr;
             mask.mask = 0xFFFFFFFF;
             allowedV4.push_back(mask);
@@ -242,7 +242,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         IN6_ADDR v6{};
         if (InetPtonW(AF_INET6, text.c_str(), &v6) == 1) {
-            FWP_V6_ADDR_MASK mask{};
+            FWP_V6_ADDR_AND_MASK mask{};
             memcpy(mask.addr, &v6, sizeof(mask.addr));
             mask.prefixLength = 128;
             allowedV6.push_back(mask);
