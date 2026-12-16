@@ -1998,10 +1998,15 @@ class VpnViewModel extends ChangeNotifier {
     final networkKey = networkContext.environmentKey;
     if (networkKey.isEmpty) return;
     final entries = <String, dynamic>{};
-    for (final entry in _protocolHealth.entries) {
+    final recent = _protocolHealth.entries.where((entry) {
       final value = entry.value;
-      if (value.checkedAt == null ||
-          (value.state != Reachability.reachable && value.state != Reachability.unreachable)) continue;
+      return value.checkedAt != null &&
+          (value.state == Reachability.reachable || value.state == Reachability.unreachable);
+    }).toList()
+      ..sort((a, b) => b.value.checkedAt!.compareTo(a.value.checkedAt!));
+    // Keep the encrypted snapshot bounded even when a large public catalog is loaded.
+    for (final entry in recent.take(256)) {
+      final value = entry.value;
       entries[entry.key] = {
         'state': value.state.name,
         'milliseconds': value.milliseconds,
