@@ -66,7 +66,7 @@ void main() {
     expect(deep.length, 32);
     expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 32);
   });
-  test('protocol queues are interleaved within the same priority tier', () {
+  test('proxy-confirmed finalist leads, then protocol queues interleave', () {
     final proxies = PublicCatalog.parse(
       'vless://12345678-1234-1234-1234-123456789abc@vless.example:443?security=tls\n'
       'ss://aes-128-gcm:secret@ss.example:443').servers;
@@ -76,7 +76,7 @@ void main() {
     final queue = ConnectionStrategy.tunnelQueue(
       [proxies.first], [...proxies, wireguard],
       deep:false, priority:(_) => 0);
-    expect(queue.map((s) => s.protocol), ['wireguard','shadowsocks','vless']);
+    expect(queue.map((s) => s.protocol), ['vless','wireguard','shadowsocks']);
   });
 
   test('deep tunnel queue does not spend all attempts on one proxy protocol', () {
