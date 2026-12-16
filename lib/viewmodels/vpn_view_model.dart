@@ -1911,8 +1911,8 @@ class VpnViewModel extends ChangeNotifier {
               final row = Map<String, dynamic>.from(entry.value as Map);
               final checkedAt = DateTime.tryParse(row['checkedAt']?.toString() ?? '');
               final stateName = row['state']?.toString();
-              final state = Reachability.values.where((value) => value.name == stateName)
-                  .firstOrNull;
+              final matches = Reachability.values.where((value) => value.name == stateName);
+              final state = matches.isEmpty ? null : matches.first;
               if (checkedAt == null || state == null ||
                   (state != Reachability.reachable && state != Reachability.unreachable)) continue;
               final result = HealthResult(state, (row['milliseconds'] as num?)?.toInt(),
