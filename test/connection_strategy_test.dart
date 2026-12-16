@@ -93,6 +93,8 @@ void main() {
     const raw = 'failed to build > invalid "password": SECRET at private.example';
     expect(XrayFailure.explain(raw), 'Некорректный ключ REALITY');
     expect(XrayFailure.explain('unrecognized SECRET'), isNull);
+    expect(XrayFailure.isLocalRuntimeFailure('Xray завершился, код -1; VPN-адаптер или ресурс уже существует'), isTrue);
+    expect(XrayFailure.isLocalRuntimeFailure('TLS handshake failed'), isFalse);
   });
 }
 
