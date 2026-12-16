@@ -310,10 +310,6 @@ class DelayedRecoveryEngine extends ReserveEngine {
     _initialConnectionCompleted = true;
     await super.connect(server, credentials);
   }
-  @override Future<void> beforeNativeSwitch() async {
-    if (!recoveryStarted.isCompleted) recoveryStarted.complete();
-    await releaseRecovery.future;
-  }
 }
 class WindowsDelayedRecoveryEngine extends DelayedRecoveryEngine with WindowsReserveHandover {}
 class ReserveLabFixture extends CandidateLab {
