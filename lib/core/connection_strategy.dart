@@ -34,7 +34,8 @@ class ConnectionStrategy {
       // Preserve any future supported protocol rather than silently dropping it.
       final other = candidates.where((s) =>
         priority(s) == tier &&
-        !const ['wireguard', 'shadowsocks', 'vless'].contains(s.protocol));
+        !const ['wireguard', 'shadowsocks', 'vless'].contains(s.protocol) &&
+        !excluded.contains(profileKey(s)));
       for (final s in other) {
         if (seen.add(profileKey(s))) result.add(s);
       }
