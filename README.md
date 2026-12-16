@@ -1,20 +1,20 @@
 # Quiet VPN — Android и Windows
 
-[Проверка источников для РФ: свежесть, Mobile-150 и кандидаты для мобильных белых списков](docs/source-audit-2026-10-16.md).
+## Скачать Quiet VPN 1.1.1
 
-## Скачать готовое приложение
+- **[Android APK 1.1.1](https://github.com/BIKPOB/-/releases/download/v1.1.1/quiet-vpn-1.1.1.apk)** — Android 8+, ARM64 / ARMv7.
+- **[Windows installer 1.1.1](https://github.com/BIKPOB/-/releases/download/v1.1.1/quiet-vpn-1.1.1-windows-x64-setup.exe)** — Windows 10/11 x64.
+- [Релиз, контрольные суммы и исходный коммит](https://github.com/BIKPOB/-/releases/tag/v1.1.1).
 
-- **[Android: APK 1.0.5](https://github.com/BIKPOB/-/releases/download/v1.0.5/quiet-vpn-1.0.5.apk)** — Android 8+, ARM64 / ARMv7.
-- **[Windows: установщик EXE 1.0.5](https://github.com/BIKPOB/-/releases/download/v1.0.5/quiet-vpn-1.0.5-windows-x64-setup.exe)** — Windows 10/11 x64.
-- [Релиз, примечания и контрольные суммы](https://github.com/BIKPOB/-/releases/tag/v1.0.5).
+В Assets выбирайте APK для Android или EXE для Windows. Source code — архив исходников, не установщики. Android APK использует тестовую Android Debug-подпись; при установке поверх приложения с другим сертификатом может потребоваться удалить старую версию. Windows installer не подписан сертификатом издателя и требует права администратора для VPN. Для встроенного браузера используется Microsoft WebView2; его установка доступна в установщике. [Инструкция Windows](docs/windows-install.txt).
 
-В разделе **Assets** выбирайте `.apk` для телефона или `windows-x64-setup.exe` для компьютера. Архивы **Source code** содержат исходники, устанавливать их не нужно.
+Quiet VPN — Flutter MVVM-клиент для WireGuard, AmneziaWG, VLESS и Shadowsocks. Включает быстрый и глубокий ИИ-подбор, локальное обучение, Smart Idle, резервное переключение, диагностику, счётчики трафика, импорт профилей, публичные источники и обход сайтов/приложений (сайты — Windows, приложения — Android).
 
-Windows требует права администратора для VPN. Установщик Quiet VPN пока не подписан сертификатом издателя. Встроенный браузер использует Microsoft WebView2; его можно установить соответствующей опцией установщика. [Инструкция Windows](docs/windows-install.txt).
+Сборки 1.1.1 Android и Windows прошли CI из одного исходного коммита; публикация проверяет source SHA и контрольные суммы. Автоматические тесты не заменяют реальные испытания на целевых устройствах и не гарантируют доступность публичных серверов у конкретного оператора.
 
-Flutter MVVM клиент для WireGuard/AmneziaWG, VLESS и Shadowsocks. Сохранены импорт профилей, публичные каталоги, быстрый и глубокий ИИ-подбор, локальное обучение, диагностика, проверка загрузки и счётчики трафика. Выбор приложений в обход VPN доступен только на Android.
+## Quiet VPN 1.1.1 — состав и проверка
 
-Релиз публикуется после успешных сборок Android и Windows из одного коммита, тестов и сверки контрольных сумм. [Результаты Actions](https://github.com/BIKPOB/-/actions). Сборочные тесты не гарантируют доступность публичных серверов через конкретного оператора.
+Подробный состав, результаты CI и известные ограничения: [документы релиза 1.1.1](docs/releases/1.1.1.md).
 
 ## Quiet VPN 1.0.8 — ИИ-поиск при выключенном экране
 
