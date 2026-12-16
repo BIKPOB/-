@@ -82,7 +82,7 @@ void main() {
   test('deep tunnel queue does not spend all attempts on one proxy protocol', () {
     final pool = PublicCatalog.parse(
       [for (var i = 0; i < 12; i++) 'ss://aes-128-gcm:secret@ss$i.example:443',
-       for (var i = 0; i < 12; i++) 'vless://12345678-1234-1234-1234-123456789abc@vless$i.example:443?security=tls'].join('\\n')).servers;
+       for (var i = 0; i < 12; i++) 'vless://12345678-1234-1234-1234-123456789abc@vless$i.example:443?security=tls'].join('\n')).servers;
     final queue = ConnectionStrategy.tunnelQueue([], pool,
       deep:true, priority:(_) => 0);
     expect(queue.take(8).map((s) => s.protocol),
