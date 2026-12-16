@@ -13,13 +13,13 @@ class ConnectionStrategy {
   static List<VpnServer> _ordered(List<VpnServer> candidates,
       int Function(VpnServer) priority, {
       Set<String> preferred = const {}, Set<String> screened = const {},
-      int? limit}) {
+      Set<String> excluded = const {}, int? limit}) {
     final seen = <String>{};
     final result = <VpnServer>[];
     for (final tier in [1, 0, -1]) {
       for (final protocol in ['wireguard', 'shadowsocks', 'vless']) {
         final group = candidates.where((s) =>
-          priority(s) == tier && s.protocol == protocol).toList();
+          priority(s) == tier && s.protocol == protocol && !excluded.contains(profileKey(s))).toList();
         for (final s in group.where((s) => preferred.contains(profileKey(s)))) {
           if (seen.add(profileKey(s))) result.add(s);
         }
@@ -46,11 +46,12 @@ class ConnectionStrategy {
   /// A proxy success is only a control-channel result, never proof of a VPN tunnel.
   static List<VpnServer> tunnelQueue(List<VpnServer> verified,
       List<VpnServer> ranked, {required bool deep,
-      required int Function(VpnServer) priority, Set<String> screened = const {}}) {
+      required int Function(VpnServer) priority, Set<String> screened = const {},
+      Set<String> excluded = const {}}) {
     final combined = <VpnServer>[...verified, ...ranked];
     return _ordered(combined, priority,
       preferred: verified.map(profileKey).toSet(),
-      screened: screened,
+      screened: screened, excluded: excluded,
       limit: deep ? deepTunnelLimit : quickTunnelLimit);
   }
 
