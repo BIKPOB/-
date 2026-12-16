@@ -1778,7 +1778,6 @@ class VpnViewModel extends ChangeNotifier {
   void _scheduleTraffic() {
     _trafficTimer?.cancel();
     final source = engine is TrafficSource ? engine as TrafficSource : null;
-    final gatePending = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
     // Live throughput is a UI feature, independent of Smart Idle/reserve eligibility.
     // Keep sampling while connected on both desktop and Android; reserve policy
     // remains separately gated below by reserveEnabled / trafficGateActive.
@@ -1789,8 +1788,9 @@ class VpnViewModel extends ChangeNotifier {
     _trafficTimer = Timer(const Duration(seconds: 1), () async {
       TrafficCounters? counters;
       try { counters = await source.readTraffic().timeout(const Duration(seconds: 2)); } catch (_) { }
-      final gateStillPending = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
-      if (_disposed || (!reserveEnabled && !gateStillPending) || !_reserveAllowed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
+      // Sampling also drives the always-visible throughput indicator. Do not
+      // stop this loop when Smart Idle is disabled or reserve checks are ineligible.
+      if (_disposed || epoch != _connectionEpoch || state != ConnectionState.connected) return;
       final gateActive = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive;
       final wasIdle = _idlePolicy.isIdle;
       if (counters == null) {
