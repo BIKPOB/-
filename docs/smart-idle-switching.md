@@ -128,6 +128,42 @@ that path requires separate native Windows validation before it can be
 described as an equivalent continuous gate. WireGuard/AmneziaWG does not yet
 have an in-place handover.
 
+## Native WireGuard and Windows handover implementation status
+
+The Android WireGuard/AmneziaWG branch now adds an in-place peer update through
+the pinned AmneziaWG userspace device. It retains the existing TUN only when
+the VPN Builder topology is unchanged (addresses, DNS, MTU, app routing, peer
+count and AllowedIPs). The native backend resolves endpoints, protects sockets
+and attempts to restore the last committed config on rejection. Flutter then
+requires a real HTTPS probe; Smart Idle restores the previous profile if that
+probe fails. This is same-engine WG/AWG handover, not VLESS/Shadowsocks-to-WG
+migration.
+
+The Windows branch adds a native WFP dynamic-session helper. During a handover
+it gates every active physical interface, blocks non-engine ALE connections,
+and adds outbound IP-packet filters that permit only the pre-resolved old/new
+VPN endpoint addresses. This also covers already-established direct IP flows,
+which an ALE connect-only rule would not stop. Xray and AmneziaWG endpoint
+traffic remains permitted while the old tunnel is stopped and the candidate is
+started. The gate remains active until the new tunnel passes HTTPS and the
+ViewModel completes its verification, or until the previous profile is
+restored and verified.
+
+The WFP provider, sublayer and filters are persistent rather than tied to
+the helper process lifetime. If the helper or UI crashes during a handover,
+the endpoint-restricted gate remains in Windows Filtering Platform, so the
+failure mode is loss of ordinary connectivity rather than a direct-traffic
+leak. On the next launch, Quiet VPN runs an idempotent cleanup before starting;
+the uninstaller also removes stale filters. The Windows smoke test verifies
+that the gate blocks new and already-established direct flows, survives a
+forced helper termination, and can be explicitly cleaned up. It still does not
+replace real Windows network-transition tests or prove behavior if an external
+administrator/firewall product removes WFP objects.
+
+Both implementations are under review in separate PRs. They are not production
+verified until their current CI runs pass and real-device tests confirm
+handshake, HTTPS/DNS, IPv4/IPv6 behavior, rollback and network changes.
+
 ## Initial tuning values
 
 | Setting | Value |

@@ -1368,29 +1368,171 @@ class VpnViewModel extends ChangeNotifier {
         _reserveBusy || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
       return;
     }
-    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
-      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
-      return;
-    }
     _reserveTimer ??= Timer(_reserveAttempt == null ? const Duration(seconds: 1) : const Duration(minutes: 2), () {
       _reserveTimer=null; unawaited(_watchReserve());
     });
   }
+  Future<void> _tryNativeReserve(List<VpnServer> candidates,
+      NetworkContext context, int currentSpeed, bool Function() live) async {
+    final previous = activeServer;
+    if (previous == null || engine is! NativeHandoverHost) {
+      reserveStatus = 'Нативное переключение недоступно на этом движке';
+      return;
+    }
+    if (candidates.isEmpty) {
+      reserveStatus = 'В каталоге нет другого профиля для проверки';
+      return;
+    }
+    final start = _reserveCursor % candidates.length;
+    final candidate = candidates[start];
+    _reserveCursor++;
+    if (candidate.profile == previous.profile) return;
+    final host = engine as NativeHandoverHost;
+    var candidateProved = false;
+    _handoverInProgress = true;
+    autoSelecting = true;
+    reserveStatus = 'Проверка резервного ${candidate.protocol} через защищённый туннель · ${candidate.source}';
+    _notify();
+
+    Future<bool> waitForVerified({bool restoring = false}) async {
+      final watch = Stopwatch()..start();
+      while (!_disposed && (restoring || live()) &&
+          watch.elapsed < const Duration(seconds: 25) &&
+          (state != ConnectionState.connected || !internetVerified)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      return !_disposed && (restoring || live()) &&
+          state == ConnectionState.connected && internetVerified;
+    }
+
+    Future<void> restorePrevious() async {
+      await importProfile(previous.profile, previous.name,
+          'Восстановление · ${previous.source}', updateFilter: false);
+      if (_disposed) throw StateError('Приложение закрывается');
+      activeServer = previous;
+      state = ConnectionState.connecting;
+      connectionVerified = false;
+      internetVerified = false;
+      measuredBytesPerSecond = null;
+      connectionStage = 'Возврат к предыдущему профилю ${previous.protocol}';
+      _connectionEpoch++;
+      _notify();
+      if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
+      await host.switchTunnel(previous);
+      if (!await waitForVerified(restoring: true)) {
+        throw StateError('Предыдущий профиль не подтвердил HTTPS после отката');
+      }
+      measuredBytesPerSecond = currentSpeed > 0 ? currentSpeed : null;
+      if (Platform.isWindows && engine is TrafficGateHost &&
+          (engine as TrafficGateHost).trafficGateActive) {
+        await (engine as TrafficGateHost).releaseTrafficGate();
+      }
+    }
+
+    try {
+      await importProfile(candidate.profile, candidate.name,
+          'Резерв · ${candidate.source}', updateFilter: false);
+      if (!live()) return;
+      activeServer = candidate;
+      state = ConnectionState.connecting;
+      connectionVerified = false;
+      internetVerified = false;
+      measuredBytesPerSecond = null;
+      connectionStage = Platform.isWindows ? 'Проверка нового профиля под WFP gate' : 'Проверка нового WireGuard/AWG peer без закрытия TUN';
+      _connectionEpoch++;
+      _notify();
+      if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
+      await host.switchTunnel(candidate);
+      if (!await waitForVerified()) {
+        throw StateError('Новый профиль не прошёл HTTPS-проверку');
+      }
+      if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(false);
+      final measured = await host.probeHandoverTunnel(quick: false)
+          .timeout(const Duration(seconds: 40));
+      final speed = (measured['bytesPerSecond'] as num?)?.toInt() ?? 0;
+      final latency = (measured['latencyMs'] as num?)?.toInt() ??
+          (measured['delay'] as num?)?.toInt();
+      candidateProved = (measured['delay'] as num? ?? -1) >= 0 || measured['httpsVerified'] == true;
+      if (!candidateProved || speed <= 0) {
+        throw StateError('Новый профиль не подтвердил HTTPS и реальную скорость');
+      }
+      if (!live()) {
+        reserveStatus = 'Поиск резерва отменён · возвращаем прежний профиль';
+        await restorePrevious();
+        return;
+      }
+      final now = _reserveNow();
+      if (!_handoverPolicy.canSwitchIdle(profile: candidate.profile,
+          speed: speed, current: currentSpeed, target: targetBytesPerSecond,
+          measuredAt: now, now: now) ||
+          !context.sameConnection(await _network()) || !live()) {
+        reserveStatus = 'Резерв проверен, но преимущества недостаточно · возврат к прежнему профилю';
+        await restorePrevious();
+        reserveStatus = 'Прежний профиль восстановлен';
+        return;
+      }
+      _handoverPolicy.beginSwitch(now);
+      if (Platform.isWindows && engine is TrafficGateHost &&
+          (engine as TrafficGateHost).trafficGateActive) {
+        await (engine as TrafficGateHost).releaseTrafficGate();
+      }
+      measuredBytesPerSecond = speed;
+      connectionVerified = true;
+      internetVerified = true;
+      await _remember(candidate, context, latency, 'verified', speed: speed,
+          reward: .2 + .8 * (speed / (speed + targetBytesPerSecond)));
+      reserveStatus = '${candidate.protocol} переключён · HTTPS подтверждён · ${(speed * 8 / 1000000).toStringAsFixed(1)} Мбит/с';
+    } catch (error) {
+      if (!candidateProved && reserveEnabled && !_disposed) {
+        try {
+          final currentNetwork = await _network();
+          if (context.sameConnection(currentNetwork)) {
+            _handoverPolicy.failed(candidate.profile, _reserveNow());
+          }
+        } catch (_) {}
+      }
+      if (_disposed || state == ConnectionState.disconnected || activeServer == null) {
+        reserveStatus = 'Переключение отменено пользователем · VPN отключён';
+        return;
+      }
+      try {
+        if (!context.sameConnection(await _network())) {
+          reserveStatus = 'Сеть изменилась · откат через прежнюю сеть отменён';
+          return;
+        }
+      } catch (_) {
+        reserveStatus = 'Физическая сеть не подтверждена · откат отменён';
+        return;
+      }
+      reserveStatus = 'Резервный профиль не прошёл проверку · возвращаем прежний';
+      _notify();
+      try {
+        await restorePrevious();
+        reserveStatus = 'Прежний профиль восстановлен';
+      } catch (_) {
+        reserveEnabled = false;
+        reserveStatus = 'Откат не подтверждён · автоматические переключения остановлены';
+      }
+    } finally {
+      if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(false);
+      autoSelecting = false;
+      _handoverInProgress = false;
+      _notify();
+    }
+  }
+
   Future<void> _watchReserve({bool force = false}) async {
     if (_reserveBusy || busy || autoSelecting || _disposed || !reserveEnabled || !_reserveAllowed ||
         (!force && !_idlePolicy.isIdle) || state != ConnectionState.connected || engine is! ReserveCandidateHost) {
       return;
     }
-    if (activeServer?.protocol == 'wireguard' && !Platform.isWindows) {
-      reserveStatus = 'Простой отслеживается; Android AmneziaWG ожидает нативную безопасную смену туннеля';
-      _notify();
-      return;
-    }
     _reserveBusy=true;
     final token=_reserveEpoch, session=_connectionEpoch;
     bool live() => !_disposed && reserveEnabled && _reserveAllowed && token==_reserveEpoch &&
-      session==_connectionEpoch && !autoSelecting && !busy && state==ConnectionState.connected &&
-      (force || _idlePolicy.isIdle);
+      (session==_connectionEpoch || _handoverInProgress) &&
+      (!autoSelecting || _handoverInProgress) && !busy &&
+      (state==ConnectionState.connected || _handoverInProgress) &&
+      (force || _idlePolicy.isIdle || _handoverInProgress);
     try {
       await _stopHealthChecks();
       if (!live()) return;
@@ -1414,9 +1556,11 @@ class VpnViewModel extends ChangeNotifier {
         final catalog=await _catalogLoader();
         if (!live()) return;
         final rankAt=_reserveNow();
+        final activeProtocol = activeServer?.protocol;
         final candidates=PublicCatalog.diverse([..._imports,...catalog.servers].where((s)=>
-          s.protocol!='wireguard' && s.profile!=activeServer?.profile &&
-          _handoverPolicy.eligible(s.profile,rankAt) &&
+          (Platform.isWindows ? true :
+            activeProtocol == 'wireguard' ? s.protocol == 'wireguard' : s.protocol != 'wireguard') &&
+          s.profile!=activeServer?.profile && _handoverPolicy.eligible(s.profile,rankAt) &&
           (!_desktop || s.protocol!='vless' || ConnectionStrategy.protectedVless(s))).toList())
           ..sort((a,b) {
             final aWorked=_selector.workedBefore(a,context,now:rankAt);
@@ -1425,6 +1569,10 @@ class VpnViewModel extends ChangeNotifier {
             return _selector.experienceScore(b,context,now:rankAt)
                 .compareTo(_selector.experienceScore(a,context,now:rankAt));
           });
+        if (activeProtocol == 'wireguard' || (Platform.isWindows && engine is NativeHandoverHost)) {
+          await _tryNativeReserve(candidates, context, currentSpeed, live);
+          return;
+        }
         if (candidates.isNotEmpty) {
           final start=_reserveCursor%candidates.length;
           final batch=[...candidates.skip(start),...candidates.take(start)].take(3).toList();
@@ -1459,12 +1607,11 @@ class VpnViewModel extends ChangeNotifier {
       reserveStatus = fresh
         ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; переключение возможно при преимуществе не менее 15%'
         : 'Резерв сохранён; замер устарел. При разрыве потребуется повторное подтверждение соединения';
-      // Windows currently has no WFP-backed packet gate. Keep the verified
-      // reserve for diagnostics/recovery, but never perform an unattended
-      // disconnect/reconnect handover that could expose app traffic physically.
+      // Platforms without a native traffic gate may keep a reserve for diagnostics,
+      // but must not perform an unattended disconnect/reconnect handover.
       if (Platform.isWindows && engine is DesktopCapabilities && engine is! TrafficGateHost) {
         reserveStatus = fresh
-          ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; автопереключение Windows ожидает защиту WFP'
+          ? 'Резерв проверен: ${(candidate.speed*8/1000000).toStringAsFixed(1)} Мбит/с; автопереключение ожидает защиту трафика'
           : 'Резерв сохранён; автопереключение Windows ожидает защиту WFP';
         return;
       }
@@ -1481,13 +1628,13 @@ class VpnViewModel extends ChangeNotifier {
           try {
           if (!allowed() || !context.sameConnection(await _network())) return false;
           if (engine is NativeHandoverHost &&
-              previous.protocol != 'wireguard' && server.protocol != 'wireguard') {
+              (Platform.isWindows || previous.protocol == server.protocol)) {
             await importProfile(server.profile,server.name,'Резерв · ${server.source}',updateFilter:false);
             if (!allowed()) return false;
             activeServer=server;
             state=ConnectionState.connecting;
             connectionVerified=false; internetVerified=false; measuredBytesPerSecond=null;
-            connectionStage='Безразрывная замена Xray внутри действующего VPN';
+            connectionStage=Platform.isWindows ? 'Защищённое переключение Windows через WFP' : 'Нативная замена профиля внутри действующего VPN';
             _connectionEpoch++; _notify();
             if (engine is QuickProbeSupport) (engine as QuickProbeSupport).setQuickProbe(true);
             try {
@@ -1525,6 +1672,26 @@ class VpnViewModel extends ChangeNotifier {
           final ok=await activate(candidate.server);
           if (!allowed()) return;
           if (ok) {
+            if (Platform.isWindows && engine is TrafficGateHost &&
+                (engine as TrafficGateHost).trafficGateActive) {
+              try {
+                await (engine as TrafficGateHost).releaseTrafficGate();
+              } catch (_) {
+                reserveStatus='Финальная проверка WFP не пройдена; возвращаем прежний сервер';
+                _notify();
+                var restored=await activate(previous);
+                if (restored && engine is TrafficGateHost &&
+                    (engine as TrafficGateHost).trafficGateActive) {
+                  try { await (engine as TrafficGateHost).releaseTrafficGate(); }
+                  catch (_) { restored=false; }
+                }
+                if (!restored) reserveEnabled=false;
+                reserveStatus=restored
+                    ? 'Прежний сервер восстановлен после ошибки WFP'
+                    : 'Откат не подтверждён; WFP продолжает блокировать прямой выход';
+                return;
+              }
+            }
             reserveStatus = engine is TrafficGateHost && (engine as TrafficGateHost).trafficGateActive
                 ? 'Резерв проверен; трафик будет выпущен после быстрой проверки при первом обращении'
                 : 'Переход подтверждён за ${watch.elapsed.inSeconds} с; пауза переключений 10 минут';
@@ -1532,7 +1699,12 @@ class VpnViewModel extends ChangeNotifier {
           else {
             _handoverPolicy.failed(candidate.server.profile,_reserveNow());
             reserveStatus='Резерв не подтвердился; одна попытка возврата'; _notify();
-            final restored=await activate(previous);
+            var restored=await activate(previous);
+            if (restored && Platform.isWindows && engine is TrafficGateHost &&
+                (engine as TrafficGateHost).trafficGateActive) {
+              try { await (engine as TrafficGateHost).releaseTrafficGate(); }
+              catch (_) { restored=false; }
+            }
             if (!allowed()) return;
             reserveStatus=restored?'Возврат подтверждён; автоматические переходы на паузе':'Возврат не подтверждён; автоматические переходы остановлены';
             if (!restored) reserveEnabled=false;

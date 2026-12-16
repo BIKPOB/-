@@ -63,6 +63,8 @@ jobs:
         run: ./tools/windows/package.ps1
       - name: Test Windows TUN and service lifecycle
         run: ./tools/windows/smoke.ps1
+      - name: Test WFP fail-closed handover gate
+        run: ./tools/windows/wfp_gate_smoke.ps1
       - name: Verify reserve route outside active TUN
         run: ./tools/windows/reserve_smoke.ps1
       - name: Verify direct site bypass under Windows TUN

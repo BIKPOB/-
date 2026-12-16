@@ -68,9 +68,21 @@ if 'android' in args.platforms:
 # Set the UAC level through the linker so its generated manifest agrees.
 if 'windows' in args.platforms:
     shutil.copyfile(ROOT/'assets/design/app_icon.ico', ROOT/'windows/runner/resources/app_icon.ico')
+    shutil.copyfile(ROOT/'platform_templates/windows/wfp_gate.cpp', ROOT/'windows/runner/wfp_gate.cpp')
     runner_cmake = ROOT/'windows/runner/CMakeLists.txt'
     text = runner_cmake.read_text()
     text += "\ntarget_link_options(${BINARY_NAME} PRIVATE \"/MANIFESTUAC:level='requireAdministrator' uiAccess='false'\")\n"
+    if 'quietvpn_wfp_gate' not in text:
+        text += """
+add_executable(quietvpn_wfp_gate wfp_gate.cpp)
+target_link_libraries(quietvpn_wfp_gate PRIVATE Fwpuclnt Iphlpapi)
+add_dependencies(${BINARY_NAME} quietvpn_wfp_gate)
+add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${BINARY_NAME}>/engines"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:quietvpn_wfp_gate>"
+        "$<TARGET_FILE_DIR:${BINARY_NAME}>/engines/quietvpn-wfp-gate.exe")
+"""
     runner_cmake.write_text(text)
     runner_main = ROOT/'windows/runner/main.cpp'
     text = runner_main.read_text()
