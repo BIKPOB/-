@@ -88,7 +88,6 @@ void main() {
     expect(queue.take(8).map((s) => s.protocol),
       ['shadowsocks','vless','shadowsocks','vless','shadowsocks','vless','shadowsocks','vless']);
   });
-  });
 
   test('Xray reason does not expose log credentials or addresses', () {
     const raw = 'failed to build > invalid "password": SECRET at private.example';
