@@ -120,16 +120,19 @@ static DWORD DeleteProviderFilters(HANDLE engine) {
     if (providerStatus == FWP_E_PROVIDER_NOT_FOUND) return ERROR_SUCCESS;
     if (providerStatus != ERROR_SUCCESS) return providerStatus;
     FwpmFreeMemory0(reinterpret_cast<void**>(&provider));
-    FWPM_FILTER_ENUM_TEMPLATE0 filterTemplate{};
-    filterTemplate.providerKey = const_cast<GUID*>(&kGateProvider);
+    // Enumerate the global filter set, then select our provider locally.
+    // A provider-scoped WFP enumeration can return FWP_E_NEVER_MATCH when
+    // the provider exists but has not installed any filters yet (first install).
     HANDLE enumHandle = nullptr;
-    DWORD status = FwpmFilterCreateEnumHandle0(engine, &filterTemplate, &enumHandle);
+    DWORD status = FwpmFilterCreateEnumHandle0(engine, nullptr, &enumHandle);
     if (status != ERROR_SUCCESS) return status;
     FWPM_FILTER0** filters = nullptr;
     UINT32 count = 0;
     status = FwpmFilterEnum0(engine, enumHandle, 0xFFFFFFFF, &filters, &count);
     if (status == ERROR_SUCCESS) {
         for (UINT32 i = 0; i < count; ++i) {
+            if (!filters[i]->providerKey ||
+                !IsEqualGUID(*filters[i]->providerKey, kGateProvider)) continue;
             status = FwpmFilterDeleteByKey0(engine, &filters[i]->filterKey);
             if (status != ERROR_SUCCESS) break;
         }
