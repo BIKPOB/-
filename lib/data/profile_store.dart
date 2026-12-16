@@ -11,6 +11,9 @@ class ProfileStore {
   Future<void> saveAttempts(String value) => _storage.write(key: 'attempts.v1', value: value);
   Future<String?> loadSelector() => _storage.read(key: 'selector.v2');
   Future<void> saveSelector(String value) => _storage.write(key: 'selector.v2', value: value);
+  Future<String?> loadProtocolHealth() => _storage.read(key: 'protocol.health.v1');
+  Future<void> saveProtocolHealth(String value) =>
+      _storage.write(key: 'protocol.health.v1', value: value);
   Future<List<VpnServer>> load() async {
     final raw = await _storage.read(key: 'imports.v1');
     if (raw == null) return [];
