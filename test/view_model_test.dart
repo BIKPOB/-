@@ -310,6 +310,10 @@ class DelayedRecoveryEngine extends ReserveEngine {
     _initialConnectionCompleted = true;
     await super.connect(server, credentials);
   }
+  @override Future<void> beforeNativeSwitch() async {
+    if (!recoveryStarted.isCompleted) recoveryStarted.complete();
+    await releaseRecovery.future;
+  }
 }
 class WindowsDelayedRecoveryEngine extends DelayedRecoveryEngine with WindowsReserveHandover {}
 class ReserveLabFixture extends CandidateLab {
@@ -1308,18 +1312,31 @@ void main() {
       reserveLabFactory:(_) => ReserveLabFixture(engine));
     try {
       await vm.initialize(); await vm.connect(null); await Future<void>.delayed(Duration.zero);
-      vm.setReserveEnabled(true); await vm.checkReserve();
-      engine.controller.add(const EngineEvent(ConnectionState.error, 'lost'));
-      await engine.recoveryStarted.future.timeout(const Duration(seconds: 2));
-      // Disconnect must be requested while native handover is paused. Release
-      // the fake native barrier before awaiting the VM operation so the test
-      // cannot deadlock behind the in-flight handover future.
-      final disconnecting = vm.disconnect();
-      engine.releaseRecovery.complete();
-      await disconnecting;
-      for (var i=0; i<100 && vm.autoSelecting; i++) { await Future<void>.delayed(const Duration(milliseconds: 10)); }
-      expect(vm.state, ConnectionState.disconnected); expect(vm.connectionVerified, false);
-      expect(engine.connects, 2); expect(engine.disconnects, 2);
+      vm.setReserveEnabled(true);
+      if (Platform.isWindows) {
+        // Windows validates a reserve by entering the native WFP handover
+        // directly from checkReserve. Start it without awaiting so manual
+        // disconnect can cancel the in-flight native switch.
+        final checking = vm.checkReserve();
+        await engine.recoveryStarted.future.timeout(const Duration(seconds: 2));
+        final disconnecting = vm.disconnect();
+        engine.releaseRecovery.complete();
+        await Future.wait([checking, disconnecting]);
+        expect(vm.state, ConnectionState.disconnected);
+        expect(vm.connectionVerified, false);
+        expect(engine.connects, 1, reason: 'Cancelled WFP handover must not start the candidate tunnel');
+        expect(engine.disconnects, 1);
+      } else {
+        await vm.checkReserve();
+        engine.controller.add(const EngineEvent(ConnectionState.error, 'lost'));
+        await engine.recoveryStarted.future.timeout(const Duration(seconds: 2));
+        final disconnecting = vm.disconnect();
+        engine.releaseRecovery.complete();
+        await disconnecting;
+        for (var i=0; i<100 && vm.autoSelecting; i++) { await Future<void>.delayed(const Duration(milliseconds: 10)); }
+        expect(vm.state, ConnectionState.disconnected); expect(vm.connectionVerified, false);
+        expect(engine.connects, 2); expect(engine.disconnects, 2);
+      }
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('slow reserve after hard drop is stopped without reconnect loop', () async {
