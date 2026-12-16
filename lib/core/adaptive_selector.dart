@@ -243,6 +243,39 @@ class AdaptiveSelector {
     }
     return 0;
   }
+  /// Conservative throughput forecast from recent, full-system-VPN samples on
+  /// this exact network. Proxy-only HTTPS measurements are deliberately excluded:
+  /// they are useful for screening but can overstate real TUN performance.
+  ({int median, int lowerBound, double stability, double confidence, int samples})
+      speedForecast(VpnServer server, NetworkContext context, {DateTime? now}) {
+    if (context.ambiguous) {
+      return (median:0, lowerBound:0, stability:0, confidence:0, samples:0);
+    }
+    final clock = (now ?? DateTime.now()).toUtc();
+    final id = key(server, context.environmentKey);
+    final speeds = <int>[];
+    for (final row in _profileRows(id)) {
+      if (row['profile'] != id) continue;
+      if (row['outcome'] != 'verified' && row['outcome'] != 'usable') continue;
+      final stamp = _journalStamp(row);
+      if (stamp == null) continue;
+      final age = clock.difference(stamp.toUtc());
+      if (age.isNegative || age >= const Duration(days:7)) continue;
+      final speed = (row['bytesPerSecond'] as num?)?.toInt() ?? 0;
+      if (speed > 0) speeds.add(speed);
+      if (speeds.length >= 5) break;
+    }
+    if (speeds.isEmpty) {
+      return (median:0, lowerBound:0, stability:0, confidence:0, samples:0);
+    }
+    final sorted = [...speeds]..sort();
+    final median = sorted[sorted.length ~/ 2];
+    final lowerBound = sorted[((sorted.length - 1) * .25).floor()];
+    final stability = sorted.first / max(1, sorted.last);
+    return (median:median, lowerBound:lowerBound, stability:stability,
+      confidence:min(1.0, sorted.length / 3), samples:sorted.length);
+  }
+
   int recentSpeed(VpnServer server, NetworkContext context, {DateTime? now}) {
     if (context.ambiguous) return 0;
     final id = key(server, context.environmentKey);
@@ -250,7 +283,7 @@ class AdaptiveSelector {
     for (final entry in _profileRows(id)) {
       final stamp = _journalStamp(entry);
       if (stamp == null || clock.isBefore(stamp) || clock.difference(stamp) >= const Duration(hours: 24)) return 0;
-      if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' && entry['outcome'] != 'proxy_verified') return 0;
+      if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable') return 0;
       return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);
     }
     return 0;
