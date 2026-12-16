@@ -36,6 +36,7 @@ import '../core/speed_policy.dart';
 import '../platform/vpn_engine.dart';
 import '../platform/desktop_capabilities.dart';
 import '../core/site_bypass.dart';
+import '../core/xray_failure.dart';
 
 class VpnViewModel extends ChangeNotifier {
   // Keep the quick search bounded; engine startup failures must be surfaced
@@ -1117,6 +1118,7 @@ class VpnViewModel extends ChangeNotifier {
       final searchClock = Stopwatch()..start();
       final budget = Duration(seconds:min(deep ? 640 : 120,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)));
       var attempt = 0;
+      var localRuntimeFailureStreak = 0;
       for (final server in ordered) {
         if (cancelled()) return;
         if (searchClock.elapsed >= budget) {
@@ -1199,13 +1201,31 @@ class VpnViewModel extends ChangeNotifier {
         _appendMessage('Попытка $attempt/${ordered.length} · ${server.protocol} · $attemptResult', error: !success);
         _notify();
         autoAttemptReports.add('Попытка $attempt · ${server.protocol} · $attemptResult · ${server.source}\n${message ?? connectionStage ?? 'Нет подробностей'}');
+        final localRuntimeFailure = !success && !usable &&
+            XrayFailure.isLocalRuntimeFailure(message);
+        if (localRuntimeFailure) {
+          localRuntimeFailureStreak++;
+          autoAttemptReports.add('Локальная ошибка запуска VPN: сервер не получил отрицательную оценку; проверка следующего кандидата будет отложена.');
+        } else {
+          localRuntimeFailureStreak = 0;
+        }
         if (sameNetwork && !context.ambiguous && !duringVpn.ambiguous) {
           final verifiedRtt = serverHealth(server)?.protocolVerified == true
               ? serverHealth(server)?.milliseconds
               : latency[server.id]?.protocolVerified == true ? latency[server.id]?.milliseconds : null;
-          await _remember(server, context, verifiedRtt,
-            success ? 'verified' : usable ? 'usable' : medianSpeed != null ? 'slow_or_unstable' : 'unconfirmed',
+          final outcome = localRuntimeFailure ? 'network_uncertain' :
+              success ? 'verified' : usable ? 'usable' :
+              medianSpeed != null ? 'slow_or_unstable' : 'unconfirmed';
+          await _remember(server, context, verifiedRtt, outcome,
             speed: medianSpeed, reward: medianSpeed == null || repeatFailed ? null : .2 + .8 * utility);
+        }
+        if (localRuntimeFailure) {
+          // Give Windows time to release the fixed TUN adapter after Xray exits.
+          await Future<void>.delayed(const Duration(milliseconds: 750));
+          if (localRuntimeFailureStreak >= 2) {
+            autoStatus = 'Подбор приостановлен: повторяется локальная ошибка Xray/TUN. Серверы не помечены неисправными; проверьте состояние VPN-адаптера Windows.';
+            return;
+          }
         }
         if (_searchRecovery && usable && !context.ambiguous && !duringVpn.ambiguous) {
           connectionVerified = success;
