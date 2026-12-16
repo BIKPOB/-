@@ -55,6 +55,15 @@ void main() {
     expect(ConnectionStrategy.tunnelQueue([], pool,
       deep: false, priority: (_) => 0).length, 10);
   });
+  test('terminally excluded candidates never enter the tunnel fallback queue', () {
+    final pool = PublicCatalog.parse([for (var i = 0; i < 5; i++)
+      'vless://12345678-1234-1234-1234-123456789abc@node$i.example:443?security=tls'].join('\n')).servers;
+    final excluded = {ConnectionStrategy.profileKey(pool.first)};
+    final queue = ConnectionStrategy.tunnelQueue([], pool, deep:true,
+      priority: (_) => 0, excluded: excluded);
+    expect(queue.length, 4);
+    expect(queue.any((s) => ConnectionStrategy.profileKey(s) == excluded.single), isFalse);
+  });
   test('quick queue caps at 16 and deep queue caps at 32', () {
     final pool = PublicCatalog.parse([for (var i = 0; i < 40; i++)
       'vless://12345678-1234-1234-1234-123456789abc@wide$i.example:443?security=tls'].join('\n')).servers;
