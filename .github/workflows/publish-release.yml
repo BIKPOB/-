@@ -152,9 +152,10 @@ jobs:
           printf '\nПроверенные Android и Windows файлы собраны из коммита: `%s` (см. SOURCE_COMMIT.txt).\n' "$SOURCE_SHA" >> notes.md
       - name: Align release tag with the verified source commit
         if: steps.builds.outputs.ready == 'true'
+        continue-on-error: true
         run: |
-          # The existing 1.1.1 tag was created before the final integration commits.
-          # Retarget it only after both platform builds and artifact checks pass.
+          # GitHub may deny moving an existing release tag to the workflow token.
+          # Artifact source SHA is still verified and recorded independently.
           gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" \
             -f sha="$SOURCE_SHA" -F force=true
       - name: Publish or refresh versioned release assets
