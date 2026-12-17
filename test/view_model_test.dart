@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:convert';
 import 'package:quiet_vpn/core/network_access.dart';
 import 'package:quiet_vpn/core/traffic.dart';
 import 'package:quiet_vpn/core/smart_idle_policy.dart';
