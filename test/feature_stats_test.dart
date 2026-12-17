@@ -47,7 +47,7 @@ void main() {
     final stats = FeatureStats()..record('wifi', vless('a', '203.0.113.7'), false, t0);
     final sameSni = stats.score('wifi', vless('b', '198.51.100.1', port: 443), t0);
     final otherSni = stats.score('wifi', vless('c', '198.51.100.2', query: 'security=reality&type=tcp&sni=other.example&flow=xtls-rprx-vision'), t0);
-    final unrelated = stats.score('wifi', shadow('d', 'x.example.org'), t0);
+    final unrelated = stats.score('wifi', shadow('d', 'x.example.org', transport: 'udp'), t0);
     expect(sameSni, lessThan(otherSni));
     expect(otherSni, lessThan(.5));
     expect(unrelated, closeTo(.5, 1e-12));
