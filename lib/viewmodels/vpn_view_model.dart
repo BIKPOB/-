@@ -290,7 +290,10 @@ class VpnViewModel extends ChangeNotifier {
     final success = outcome == 'proxy_verified' || outcome == 'verified' || outcome == 'usable';
     final failure = outcome == 'proxy_unconfirmed' || outcome == 'unconfirmed' || outcome == 'slow_or_unstable';
     if ((!success && !failure) || context.type == 'offline') return;
-    _features.record(context.environmentKey, server, success, DateTime.now(), weight: success ? 1.0 : evidence);
+    // Persist server-property evidence by durable learning scope, not the live
+    // environment/session key: Wi-Fi bands stay isolated, while mobile carrier
+    // evidence survives reconnects and radio/session changes.
+    _features.record(context.sourceLearningScope, server, success, DateTime.now(), weight: success ? 1.0 : evidence);
     _labStorage['features'] = _features.toJson();
     _saveLabSoon();
   }
