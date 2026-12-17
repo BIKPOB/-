@@ -86,7 +86,7 @@ void main() {
     expect(deep.length, 32);
     expect(deep.map(ConnectionStrategy.profileKey).toSet().length, 32);
   });
-  test('restored protocol groups order WireGuard then Shadowsocks then VLESS', () {
+  test('proxy-confirmed finalist leads, then protocol queues interleave', () {
     final proxies = PublicCatalog.parse(
       'vless://12345678-1234-1234-1234-123456789abc@vless.example:443?security=tls\n'
       'ss://aes-128-gcm:secret@ss.example:443').servers;
@@ -96,7 +96,14 @@ void main() {
     final queue = ConnectionStrategy.tunnelQueue(
       [proxies.first], [...proxies, wireguard],
       deep:false, priority:(_) => 0);
-    expect(queue.map((s) => s.protocol), ['wireguard','shadowsocks','vless']);
+    expect(queue.map((s) => s.protocol), ['vless','wireguard','shadowsocks']);
+  });
+
+  test('local Windows TUN and Xray runtime failures are not server failures', () {
+    expect(XrayFailure.isLocalRuntimeFailure('Не удалось запустить TUN-интерфейс'), isTrue);
+    expect(XrayFailure.isLocalRuntimeFailure('Windows Filtering Platform: access denied'), isTrue);
+    expect(XrayFailure.isLocalRuntimeFailure('SocketTimeoutException: remote server'), isFalse);
+    expect(XrayFailure.isLocalRuntimeFailure(null), isFalse);
   });
 
   test('Xray reason does not expose log credentials or addresses', () {
