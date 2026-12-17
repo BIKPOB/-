@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/core/contextual_search.dart';
 import 'package:quiet_vpn/core/models.dart';
@@ -84,6 +86,28 @@ void main() {
       reason:'Mobile carrier evidence should survive a new mobile session');
     expect(policy.estimate(server, otherCarrier, now:now).exposure, 0,
       reason:'Mobile evidence must not cross carrier/SIM scopes');
+  });
+  test('legacy pooled Wi-Fi evidence survives as a weak prior without masking exploration', () {
+    final server = candidate('legacy', 'shared-source');
+    final now = DateTime.utc(2026, 12, 17);
+    final legacyKey = sha256.convert(utf8.encode('shared-source|vless|wifi')).toString();
+    final restored = SourceReliability.decode({
+      'version': 1,
+      'stats': {legacyKey: [4.0, 0.0, now.millisecondsSinceEpoch.toDouble()]},
+    });
+    const wifiA = NetworkContext(type:'wifi', session:'a', historyKey:'router-a');
+    const wifiB = NetworkContext(type:'wifi', session:'b', historyKey:'router-b');
+    final a = restored.estimate(server, wifiA, now:now);
+    final b = restored.estimate(server, wifiB, now:now);
+    expect(a.mean, greaterThan(.5));
+    expect(b.mean, greaterThan(.5),
+      reason:'Pre-split Wi-Fi evidence remains available as a weak global Wi-Fi prior');
+    expect(a.exposure, 0);
+    expect(b.exposure, 0,
+      reason:'Legacy pooled evidence must not count as evidence for either exact router');
+    restored.observe(server, wifiA, verifiedVpn:true, now:now);
+    expect(restored.estimate(server, wifiA, now:now).mean,
+      greaterThan(restored.estimate(server, wifiB, now:now).mean));
   });
   test('source learning changes search order in a controlled full-outcome fixture', () {
     final policy = SourceReliability();
