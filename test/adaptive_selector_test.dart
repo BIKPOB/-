@@ -278,7 +278,7 @@ void main() {
     const mobileA = NetworkContext(type:'mobile', session:'mobile-a',
       operator:'25002', simOperator:'25002', roaming:false, radio:13);
     const mobileReconnect = NetworkContext(type:'mobile', session:'mobile-b',
-      operator:'25002', simOperator:'25002', roaming:false, radio:20);
+      operator:'25002', simOperator:'25002', roaming:false, radio:13);
     const otherCarrier = NetworkContext(type:'mobile', session:'mobile-c',
       operator:'25020', simOperator:'25020', roaming:false, radio:13);
     for (var i = 0; i < 36; i++) {
