@@ -34,6 +34,20 @@ class SourceReliability {
     return sha256.convert(utf8.encode(
       '$origin|${server.protocol}|$scope')).toString();
   }
+  /// Previous releases used one shared Wi-Fi scope. Keep that hashed
+  /// evidence as a weak prior for known bands instead of silently discarding
+  /// users' accumulated learning during this scope migration.
+  String _legacyWifiKey(VpnServer server) {
+    var origin = server.source.trim().toLowerCase();
+    for (final prefix in ['ии-подбор · ', 'публичный · ', 'резерв · ']) {
+      if (origin.startsWith(prefix)) {
+        origin = origin.substring(prefix.length);
+        break;
+      }
+    }
+    return sha256.convert(utf8.encode(
+      '${origin}|${server.protocol}|wifi')).toString();
+  }
   List<double> _at(String id, DateTime now) {
     final old = _stats[id];
     if (old == null) { return [0, 0, now.millisecondsSinceEpoch.toDouble()]; }
@@ -63,7 +77,20 @@ class SourceReliability {
   ({double mean, double optimistic, double exposure}) estimate(
       VpnServer server, NetworkContext context, {DateTime? now}) {
     if (context.ambiguous) { return (mean:.5, optimistic:.5, exposure:0); }
-    final sample = _at(_key(server, context), (now ?? DateTime.now()).toUtc());
+    final clock = (now ?? DateTime.now()).toUtc();
+    final sample = _at(_key(server, context), clock);
+    // Migrate old pooled Wi-Fi observations as a deliberately weak prior for
+    // known bands. New outcomes are recorded only in their exact band scope.
+    // Unknown-band observations stay isolated because their radio conditions
+    // cannot be assigned safely to 2.4/5/6 GHz.
+    if (context.type == 'wifi' && context.wifiBand != null) {
+      final legacyId = _legacyWifiKey(server);
+      if (_stats.containsKey(legacyId)) {
+        final legacy = _at(legacyId, clock);
+        sample[0] += legacy[0] * .35;
+        sample[1] += legacy[1] * .35;
+      }
+    }
     final observed = sample[0] + sample[1];
     // Beta(2,2) smoothing avoids treating one success as certainty.
     final mean = (2 + sample[0]) / (4 + observed);
