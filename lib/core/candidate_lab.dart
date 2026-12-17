@@ -12,8 +12,9 @@ import 'selection_policy.dart';
 
 class CandidateResult {
   const CandidateResult(this.server, this.latencyMs, this.speeds, this.error, {this.terminalFailure = false});
-  /// Malformed profiles and unresolved endpoints cannot work in this round.
-  /// HTTPS failures remain inconclusive and are deliberately not terminal.
+  /// Only malformed profiles are terminal. Resolver failures are inconclusive:
+  /// the native tunnel engine may resolve the hostname through another path.
+  /// HTTPS failures are also inconclusive and remain fallback candidates.
   final bool terminalFailure;
   final VpnServer server;
   final int? latencyMs;
@@ -209,7 +210,7 @@ class CandidateLab {
             final reservation=await ServerSocket.bind(InternetAddress.loopbackIPv4,0);
             final port=reservation.port;await reservation.close();
             if(live()) entries.add((server:s,endpoint:endpoint,port:port));
-          } catch(e) {if(live()) record(CandidateResult(s,null,[], 'Разрешение адреса: ${e.runtimeType}', terminalFailure:true));}
+          } catch(e) {if(live()) record(CandidateResult(s,null,[], 'Разрешение адреса: ${e.runtimeType}'));}
         }));
         if(entries.isEmpty || !live() || !await validRoute()) return;
         try {
