@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'package:quiet_vpn/core/network_access.dart';
 import 'package:quiet_vpn/core/traffic.dart';
 import 'package:quiet_vpn/core/smart_idle_policy.dart';
@@ -36,6 +37,9 @@ class MemoryProfiles extends ProfileStore {
   @override Future<void> saveSelector(String value) async { selector = value; }
   @override Future<String?> loadProtocolHealth() async => protocolHealth;
   @override Future<void> saveProtocolHealth(String value) async { protocolHealth = value; }
+  @override Future<void> clearLearningData() async {
+    selector = null; attempts = null; networkLab = null; protocolHealth = null;
+  }
   @override Future<void> save(List<VpnServer> servers) async {}
   @override Future<Credentials?> credentials(String id) async => null;
 }
@@ -879,6 +883,39 @@ void main() {
       expect(vm.internetVerified, isFalse);
     } finally { vm.dispose(); await engine.dispose(); }
   });
+  test('learning reset clears persisted and in-memory evidence but preserves profiles and preferences', () async {
+    final engine = ControlledEngine();
+    final profiles = MemoryProfiles()
+      ..selector = '{"version":4,"journal":[],"history":{},"samples":0}'
+      ..attempts = 'old attempt diagnostics'
+      ..protocolHealth = '{"networkKey":"wifi","entries":{}}'
+      ..networkLab = '{"adaptiveRankingEnabled":false,"features":{"old":1},"recoveryHistory":[{"old":true}],"searchMetrics":[{"attempted":true}],"dpi":{"old":true},"analyses":[],"rotation":{"old":true}}';
+    final vm = VpnViewModel(engine, profiles, ServerMonitor(),
+      catalogLoader: () async => const PublicCatalogResult([], false, 0),
+      networkReader: () async => 'wifi',
+      baselineMonitor: IdleBaselineMonitor());
+    try {
+      await vm.initialize();
+      expect(vm.searchMetrics, hasLength(1));
+      expect(vm.servers, hasLength(1));
+      await vm.resetLearning();
+
+      expect(vm.learningSamples, 0);
+      expect(vm.learningJournal, isEmpty);
+      expect(vm.searchMetrics, isEmpty);
+      expect(vm.autoAttemptReports, isEmpty);
+      expect(vm.adaptiveRankingEnabled, isFalse);
+      expect(vm.servers, hasLength(1), reason: 'Imported VPN profiles must survive learning reset');
+      expect(profiles.selector, isNull);
+      expect(profiles.attempts, isNull);
+      expect(profiles.protocolHealth, isNull);
+      expect(profiles.networkLab, contains('"adaptiveRankingEnabled":false'));
+      for (final staleKey in ['features', 'recoveryHistory', 'searchMetrics', 'dpi', 'analyses', 'rotation']) {
+        expect(profiles.networkLab, isNot(contains('"$staleKey"')));
+      }
+    } finally { vm.dispose(); await engine.dispose(); }
+  });
+
   test('manual disconnect is allowed while native connect is pending', () async {
     final engine = ControlledEngine();
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(),
