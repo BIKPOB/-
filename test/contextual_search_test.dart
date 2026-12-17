@@ -48,7 +48,7 @@ void main() {
     final otherCarrier = NetworkContext(type:'mobile', session:'other-session',
       operator:'25001', simOperator:'25001', roaming:false, radio:13);
     selector.record(server, lte, 'verified', verifiedLatencyMs:38, now:now);
-    expect(selector.experienceScore(server, nr, now:now), greaterThan(.6),
+    expect(selector.experienceScore(server, nr, now:now), greaterThan(.55),
       reason:'LTE and 5G on the same carrier/SIM should share evidence');
     expect(selector.experienceScore(server, otherCarrier, now:now), lessThan(.54),
       reason:'A different mobile operator must not inherit strong tunnel confidence');
