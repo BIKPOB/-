@@ -14,6 +14,16 @@ class ProfileStore {
   Future<String?> loadProtocolHealth() => _storage.read(key: 'protocol.health.v1');
   Future<void> saveProtocolHealth(String value) =>
       _storage.write(key: 'protocol.health.v1', value: value);
+  /// Removes all persisted model, training, measurement and search-history data.
+  /// Imported profiles and their credentials use separate keys and are preserved.
+  Future<void> clearLearningData() async {
+    await Future.wait([
+      _storage.delete(key: 'selector.v2'),
+      _storage.delete(key: 'network.lab.v1'),
+      _storage.delete(key: 'attempts.v1'),
+      _storage.delete(key: 'protocol.health.v1'),
+    ]);
+  }
   Future<List<VpnServer>> load() async {
     final raw = await _storage.read(key: 'imports.v1');
     if (raw == null) return [];
