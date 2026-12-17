@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/core/contextual_search.dart';
 import 'package:quiet_vpn/core/models.dart';
@@ -30,6 +32,30 @@ void main() {
       final untrained5 = reliability.estimate(server, wifi5, now: now);
       expect(trained24.mean, greaterThan(untrained5.mean));
       expect(untrained5.exposure, 0);
+    });
+
+    test('reuses legacy pooled Wi-Fi evidence as a weak prior', () {
+      final now = DateTime.utc(2026, 12, 17, 12);
+      final legacyKey = sha256.convert(utf8.encode('fixture-feed|vless|wifi')).toString();
+      final reliability = SourceReliability.decode({
+        'version': 1,
+        'stats': {
+          legacyKey: [4.0, 0.0, now.millisecondsSinceEpoch.toDouble()],
+        },
+      });
+      final wifi24 = NetworkContext(type: 'wifi', session: 'wifi-24', wifiMhz: 2412);
+      final wifi5 = NetworkContext(type: 'wifi', session: 'wifi-5', wifiMhz: 5180);
+
+      final prior24 = reliability.estimate(server, wifi24, now: now);
+      final prior5 = reliability.estimate(server, wifi5, now: now);
+      expect(prior24.exposure, greaterThan(0));
+      expect(prior5.exposure, prior24.exposure);
+
+      reliability.observe(server, wifi24, verifiedVpn: true, now: now);
+      expect(
+        reliability.estimate(server, wifi24, now: now).mean,
+        greaterThan(reliability.estimate(server, wifi5, now: now).mean),
+      );
     });
 
     test('keeps unknown Wi-Fi band evidence isolated', () {
