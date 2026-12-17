@@ -837,7 +837,9 @@ class VpnViewModel extends ChangeNotifier {
         if (_healthContext?.sameConnection(context) == true && serverHealth(server)?.protocolVerified == true) return 1;
         final forecast = _selector.speedForecast(server, context, now:rankingTime);
         if (!_searchRecovery && _requiresSpeed && forecast.samples >= 2 &&
-            forecast.lowerBound < targetBytesPerSecond) return -1;
+            forecast.lowerBound < targetBytesPerSecond) {
+          return -1;
+        }
         return _selector.recentPriority(server, context, now:rankingTime);
       }
       // Inside one round these values are constant per server. Computing them per
