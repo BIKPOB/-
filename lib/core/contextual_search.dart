@@ -23,8 +23,13 @@ class SourceReliability {
         break;
       }
     }
+    // Wi-Fi bands can have materially different routing, congestion and
+    // filtering behaviour. Keep their source forecasts separate while allowing
+    // the neural feature model to generalize from the shared Wi-Fi class.
+    // Mobile evidence intentionally remains pooled by carrier/SIM/roaming scope:
+    // LTE and 5G on the same operator should share a broader evidence pool.
     final scope = network.type == 'mobile' ? network.mobileLearningScope
-        : network.type == 'wifi' ? 'wifi'
+        : network.type == 'wifi' ? 'wifi|band-${network.wifiBand ?? 'unknown'}'
         : network.type == 'ethernet' ? 'ethernet' : 'other';
     return sha256.convert(utf8.encode(
       '$origin|${server.protocol}|$scope')).toString();
