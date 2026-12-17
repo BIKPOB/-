@@ -23,9 +23,7 @@ class SourceReliability {
         break;
       }
     }
-    final scope = network.type == 'mobile' ? network.mobileLearningScope
-        : network.type == 'wifi' ? 'wifi'
-        : network.type == 'ethernet' ? 'ethernet' : 'other';
+    final scope = network.sourceLearningScope;
     return sha256.convert(utf8.encode(
       '$origin|${server.protocol}|$scope')).toString();
   }
