@@ -279,6 +279,7 @@ class VpnViewModel extends ChangeNotifier {
   FeatureStats get _features => _featureStats ??= FeatureStats(_labStorage['features']);
   final ResolveCache _resolveCache = ResolveCache();
   Timer? _labSaveTimer;
+  Future<void>? _labWritePending;
   void _saveLabSoon() {
     _labSaveTimer?.cancel();
     _labSaveTimer = Timer(const Duration(seconds: 2), () { if (!_disposed) unawaited(_saveLab()); });
@@ -300,8 +301,16 @@ class VpnViewModel extends ChangeNotifier {
     if (_dpi?.fresh(networkContext, DateTime.now()) == true) _dpi!.report,
     networkAnalysis?.fresh(networkContext,DateTime.now())==true ? networkAnalysis!.report : analysisStatus,
   ].join('\n\n');
-  Future<void> _saveLab() async {
-    try { await store.saveNetworkLab(jsonEncode(_labStorage)); } catch (_) { }
+  Future<void> _saveLab() {
+    // Serialize snapshots so a stale asynchronous write cannot land after a
+    // user-requested reset and silently restore deleted learning data.
+    final snapshot = jsonEncode(_labStorage);
+    final previous = _labWritePending ?? Future<void>.value();
+    final write = previous.then((_) async {
+      try { await store.saveNetworkLab(snapshot); } catch (_) { }
+    });
+    _labWritePending = write;
+    return write;
   }
   Future<void> analyzeNetwork({bool force=false}) async {
     if(engine is! CandidateHost || _nativeNeedsStop || _disposed || autoSelecting || busy || (!_foreground && !Platform.isWindows)) return;
@@ -420,6 +429,7 @@ class VpnViewModel extends ChangeNotifier {
     // Do not race a search, a tunnel transition, or an active write to the lab.
     if (autoSelecting || busy || _nativeNeedsStop || _stopping || _disposed) return;
     _labSaveTimer?.cancel();
+    _baselineTimer?.cancel();
     await _stopHealthChecks();
     _networkAnalyzer.cancel();
     _dpiProbe.cancel();
@@ -427,6 +437,8 @@ class VpnViewModel extends ChangeNotifier {
     final pendingDpi = _dpiPending;
     if (pendingAnalysis != null) await pendingAnalysis;
     if (pendingDpi != null) await pendingDpi;
+    final pendingLabWrite = _labWritePending;
+    if (pendingLabWrite != null) await pendingLabWrite;
     if (_disposed) return;
 
     // Keep user preferences and the validated remote policy, not learned data.
