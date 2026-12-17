@@ -46,7 +46,7 @@ class SourceReliability {
       }
     }
     return sha256.convert(utf8.encode(
-      '${origin}|${server.protocol}|wifi')).toString();
+      '$origin|${server.protocol}|wifi')).toString();
   }
   List<double> _at(String id, DateTime now) {
     final old = _stats[id];
