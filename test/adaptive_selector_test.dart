@@ -238,6 +238,20 @@ void main() {
     expect(restored.samples, 0);
     expect(restored.score(server, 'wifi', 65, context: wifi), inInclusiveRange(0, 1));
   });
+  test('one corrupt history counter does not erase verified proofs or journal', () {
+    final original = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi', session: 'home');
+    final now = DateTime.utc(2026, 12, 16, 10);
+    original.record(server, wifi, 'usable', verifiedLatencyMs: 65, now: now);
+    final encoded = jsonDecode(original.encode()) as Map<String, dynamic>;
+    final history = encoded['history'] as Map<String, dynamic>;
+    history['damaged-counter'] = ['not-an-integer', 4];
+    final restored = AdaptiveSelector.decode(jsonEncode(encoded));
+    expect(restored.journal.length, 1);
+    expect(restored.workedBefore(server, wifi, now: now), isTrue);
+    expect(restored.proven.length, 1);
+    expect(restored.history.containsKey('damaged-counter'), isFalse);
+  });
   test('version-3 learning state migrates history but resets incompatible linear weights', () {
     final base = AdaptiveSelector();
     const wifi = NetworkContext(type: 'wifi');
