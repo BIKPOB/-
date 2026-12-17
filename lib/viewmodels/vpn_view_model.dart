@@ -416,9 +416,57 @@ class VpnViewModel extends ChangeNotifier {
     } finally { requestingNetworkPermission = false; _notify(); }
   }
   Future<void> resetLearning() async {
-    if (autoSelecting) return;
+    // Do not race a search, a tunnel transition, or an active write to the lab.
+    if (autoSelecting || busy || _nativeNeedsStop || _stopping || _disposed) return;
+    _labSaveTimer?.cancel();
+    await _stopHealthChecks();
+    _networkAnalyzer.cancel();
+    _dpiProbe.cancel();
+    final pendingAnalysis = _analysisPending;
+    final pendingDpi = _dpiPending;
+    if (pendingAnalysis != null) await pendingAnalysis;
+    if (pendingDpi != null) await pendingDpi;
+    if (_disposed) return;
+
+    // Keep user preferences and the validated remote policy, not learned data.
+    final retained = <String, dynamic>{};
+    if (_labStorage.containsKey('adaptiveRankingEnabled')) {
+      retained['adaptiveRankingEnabled'] = _labStorage['adaptiveRankingEnabled'];
+    }
+    if (_labStorage['policy'] is String) retained['policy'] = _labStorage['policy'];
+    adaptiveRankingEnabled = retained['adaptiveRankingEnabled'] != false;
+
     _selector = AdaptiveSelector();
-    await store.saveSelector(_selector.encode()); _notify();
+    await store.clearLearningData();
+    _labStorage = retained;
+    _featureStats = null;
+    if (_labStorage.isNotEmpty) await _saveLab();
+
+    // Drop in-memory copies too, otherwise this process could keep using the
+    // old model/cache until restart even though encrypted storage was cleared.
+    _protocolHealth.clear();
+    _backgroundHealth.clear();
+    health.clear();
+    _backgroundMeasuredAt = null;
+    _backgroundContext = null;
+    _healthContext = networkContext;
+    _endpointDown.clear();
+    _endpointDownNetwork = null;
+    backgroundChecked = 0;
+    backgroundTotal = 0;
+    backgroundStatus = null;
+    networkAnalysis = null;
+    _dpi = null;
+    _dpiPending = null;
+    networkAccess = null;
+    _searchAccess = null;
+    baseline = null;
+    baselineStatus = 'Наблюдение за вашей сетью: ожидание нового замера без VPN';
+    autoAttemptReports.clear();
+    _searchVisited.clear();
+    _lastManualTrainingEpoch = -1;
+    analysisStatus = 'Автоанализ сети: ожидание нового измерения';
+    _notify();
   }
   Future<void> _remember(VpnServer server, NetworkContext context, int? latency,
       String outcome, {int? speed, double? reward, double evidence = 1.0}) async {
