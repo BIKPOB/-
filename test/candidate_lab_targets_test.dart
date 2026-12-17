@@ -3,13 +3,13 @@ import 'package:quiet_vpn/core/candidate_lab.dart';
 import 'package:quiet_vpn/data/public_catalog.dart';
 
 void main() {
-  test('only malformed profiles and unresolved endpoints are terminal failures', () {
+  test('only malformed profiles are terminal; DNS and HTTPS failures remain fallback candidates', () {
     final server = PublicCatalog.parse(
       'vless://12345678-1234-1234-1234-123456789abc@node.example:443?security=tls').servers.single;
     expect(CandidateResult(server, null, [], 'Профиль не разобран: FormatException',
       terminalFailure:true).terminalFailure, isTrue);
-    expect(CandidateResult(server, null, [], 'Разрешение адреса: SocketException',
-      terminalFailure:true).terminalFailure, isTrue);
+    expect(CandidateResult(server, null, [], 'Разрешение адреса: SocketException')
+      .terminalFailure, isFalse);
     expect(CandidateResult(server, null, [], 'HTTPS через прокси: TimeoutException')
       .terminalFailure, isFalse);
   });
