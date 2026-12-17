@@ -10,34 +10,62 @@ class ConnectionStrategy {
       ? server.profile.trim()
       : server.profile.split('#').first;
 
+  /// Preserve evidence tiers while round-robin interleaving protocols. A single
+  /// protocol must not consume the whole attempt budget when another protocol
+  /// may be the only one that works on the current network.
   static List<VpnServer> _ordered(List<VpnServer> candidates,
       int Function(VpnServer) priority, {
       Set<String> preferred = const {}, Set<String> screened = const {},
       Set<String> excluded = const {}, int? limit}) {
     final seen = <String>{};
     final result = <VpnServer>[];
+    const knownProtocols = ['wireguard', 'shadowsocks', 'vless'];
     for (final tier in [1, 0, -1]) {
-      for (final protocol in ['wireguard', 'shadowsocks', 'vless']) {
-        final group = candidates.where((s) =>
-          priority(s) == tier && s.protocol == protocol && !excluded.contains(profileKey(s))).toList();
-        for (final s in group.where((s) => preferred.contains(profileKey(s)))) {
-          if (seen.add(profileKey(s))) result.add(s);
-        }
-        for (final s in group.where((s) =>
-          !preferred.contains(profileKey(s)) && !screened.contains(profileKey(s)))) {
-          if (seen.add(profileKey(s))) result.add(s);
-        }
-        for (final s in group.where((s) => screened.contains(profileKey(s)))) {
-          if (seen.add(profileKey(s))) result.add(s);
-        }
+      // A proxy-verified candidate is the best immediate TUN test, regardless
+      // of protocol. Keep it ahead of exploration within the same evidence tier.
+      for (final server in candidates.where((s) =>
+          priority(s) == tier && preferred.contains(profileKey(s)) &&
+          !excluded.contains(profileKey(s)))) {
+        if (seen.add(profileKey(server))) result.add(server);
       }
-      // Preserve any future supported protocol rather than silently dropping it.
-      final other = candidates.where((s) =>
-        priority(s) == tier &&
-        !const ['wireguard', 'shadowsocks', 'vless'].contains(s.protocol) &&
-        !excluded.contains(profileKey(s)));
-      for (final s in other) {
-        if (seen.add(profileKey(s))) result.add(s);
+      if (limit != null && result.length >= limit) return result.take(limit).toList();
+
+      final protocols = <String>[
+        ...knownProtocols,
+        ...candidates
+            .where((s) => priority(s) == tier &&
+                !knownProtocols.contains(s.protocol) &&
+                !excluded.contains(profileKey(s)))
+            .map((s) => s.protocol)
+            .toSet(),
+      ];
+      final queues = <List<VpnServer>>[];
+      for (final protocol in protocols) {
+        final group = candidates.where((s) =>
+            priority(s) == tier && s.protocol == protocol &&
+            !excluded.contains(profileKey(s))).toList();
+        final orderedGroup = <VpnServer>[
+          ...group.where((s) =>
+              !preferred.contains(profileKey(s)) &&
+              !screened.contains(profileKey(s))),
+          ...group.where((s) =>
+              !preferred.contains(profileKey(s)) &&
+              screened.contains(profileKey(s))),
+        ];
+        final uniqueGroup = <VpnServer>[];
+        for (final server in orderedGroup) {
+          if (seen.add(profileKey(server))) uniqueGroup.add(server);
+        }
+        if (uniqueGroup.isNotEmpty) queues.add(uniqueGroup);
+      }
+      // Round-robin is deliberate: one protocol cannot monopolize the queue.
+      for (var index = 0; queues.any((queue) => index < queue.length); index++) {
+        for (final queue in queues) {
+          if (index < queue.length) result.add(queue[index]);
+        }
+        if (limit != null && result.length >= limit) {
+          return result.take(limit).toList();
+        }
       }
     }
     return limit == null ? result : result.take(limit).toList();
