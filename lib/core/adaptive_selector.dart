@@ -53,7 +53,10 @@ class AdaptiveSelector {
     final scope = context.sourceLearningScope;
     final existing = scopeModels[scope];
     if (existing != null) return existing;
-    final created = NeuralModel.fromJson(model.toJson()) ?? NeuralModel();
+    // Do not copy shared weights into the local posterior: that would make
+    // old cross-network evidence a full-strength starting point. The shared
+    // model is blended separately as a small prior during scoring.
+    final created = NeuralModel();
     scopeModels[scope] = created;
     if (scopeModels.length > scopeModelLimit) {
       final oldest = scopeModels.keys.firstWhere((key) => key != scope);
@@ -336,7 +339,7 @@ class AdaptiveSelector {
     final vector = _vector(s, network, latency, context: context);
     final local = context == null ? null : scopeModels[context.sourceLearningScope];
     final sharedPrior = model.predict(vector);
-    final learned = local == null ? sharedPrior
+    final learned = local == null ? .85 * .5 + .15 * sharedPrior
         : .85 * local.predict(vector) + .15 * sharedPrior;
     final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
     final historyRatio = (h[0] + 1) / (h[1] + 2);
