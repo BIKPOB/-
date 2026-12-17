@@ -227,7 +227,7 @@ class AdaptiveSelector {
         final exact = proof['networkKey'] == sameNetwork;
         final recordedScope = proof['learningScope'];
         final scopeMatch = recordedScope is String && recordedScope == context.learningScope;
-        final weight = (exact ? 1.0 : scopeMatch ? 1.0
+        final weight = (exact ? 1.0 : scopeMatch ? .30
             : recordedScope is String
                 ? context.type == 'mobile' && recordedScope.startsWith('mobile|') ? .08 : .05
                 : proof['network'] == context.type ? .12 : .06) /
