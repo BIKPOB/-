@@ -43,7 +43,24 @@ class AdaptiveSelector {
     return result;
   }
   AdaptiveSelector();
+  static const scopeModelLimit = 12;
+  /// A small global model is retained as a weak prior; local models learn only
+  /// from outcomes observed in their durable Wi-Fi/carrier scope.
   NeuralModel model = NeuralModel();
+  final scopeModels = <String, NeuralModel>{};
+
+  NeuralModel _modelFor(NetworkContext context) {
+    final scope = context.sourceLearningScope;
+    final existing = scopeModels[scope];
+    if (existing != null) return existing;
+    final created = NeuralModel.fromJson(model.toJson()) ?? NeuralModel();
+    scopeModels[scope] = created;
+    if (scopeModels.length > scopeModelLimit) {
+      final oldest = scopeModels.keys.firstWhere((key) => key != scope);
+      scopeModels.remove(oldest);
+    }
+    return created;
+  }
   final history = <String, List<int>>{};
   int samples = 0;
   final journal = <Map<String, dynamic>>[];
@@ -316,7 +333,11 @@ class AdaptiveSelector {
 
   double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
     final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
-    final learned = model.predict(_vector(s, network, latency, context: context));
+    final vector = _vector(s, network, latency, context: context);
+    final local = context == null ? null : scopeModels[context.sourceLearningScope];
+    final sharedPrior = model.predict(vector);
+    final learned = local == null ? sharedPrior
+        : .85 * local.predict(vector) + .15 * sharedPrior;
     final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
     final historyRatio = (h[0] + 1) / (h[1] + 2);
     return .65 * learned + .25 * historyRatio + .1 * latencyTerm;
@@ -325,7 +346,12 @@ class AdaptiveSelector {
   /// A server-attributed VPN outcome trains the property model with quality in [0, 1].
   void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
     final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
-    model.train(_vector(s, network, latency, context: context), target);
+    final vector = _vector(s, network, latency, context: context);
+    if (context == null) {
+      model.train(vector, target);
+    } else {
+      _modelFor(context).train(vector, target);
+    }
     final id = key(s, context?.environmentKey ?? network);
     final h = history.putIfAbsent(id, () => [0, 0]);
     h[0] += success ? 1 : 0;
@@ -335,7 +361,8 @@ class AdaptiveSelector {
       history.remove(history.keys.firstWhere((k) => k != id));
     }
   }
-  String encode() => jsonEncode({'version': 4, 'journal': journal, 'model': model.toJson(),
+  String encode() => jsonEncode({'version': 5, 'journal': journal, 'model': model.toJson(),
+    'scopeModels': {for (final entry in scopeModels.entries) entry.key: entry.value.toJson()},
     'history': history, 'samples': samples, 'proven': proven,
     'sourceReliability': sourceReliability.encode()});
 
@@ -347,9 +374,9 @@ class AdaptiveSelector {
     try {
       final j = jsonDecode(raw) as Map;
       final version = j['version'];
-      if (version != 2 && version != 3 && version != 4) return selector;
+      if (version != 2 && version != 3 && version != 4 && version != 5) return selector;
       NeuralModel? restored;
-      if (version == 4) {
+      if (version == 4 || version == 5) {
         // A damaged model must not erase independently validated connection
         // evidence. Fall back to a cold model and keep the journal/proofs.
         restored = NeuralModel.fromJson(j['model']);
@@ -403,6 +430,15 @@ class AdaptiveSelector {
       }
       selector.sourceReliability = SourceReliability.decode(j['sourceReliability']);
       selector.model = restored ?? NeuralModel();
+      final scoped = j['scopeModels'];
+      if (version == 5 && scoped is Map && scoped.length <= scopeModelLimit) {
+        for (final entry in scoped.entries) {
+          if (entry.key is! String || (entry.key as String).isEmpty ||
+              (entry.key as String).length > 256) continue;
+          final local = NeuralModel.fromJson(entry.value);
+          if (local != null) selector.scopeModels[entry.key as String] = local;
+        }
+      }
       selector.history.addAll(parsed);
       // Samples describe the restored weights, not the retained journal.
       // Do not claim training progress when the serialized model was rejected.
