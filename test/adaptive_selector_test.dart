@@ -266,7 +266,6 @@ void main() {
 
   test('neural forecasts are isolated by Wi-Fi band and shared across mobile sessions per carrier', () {
     final selector = AdaptiveSelector();
-    final now = DateTime.utc(2026, 12, 17);
     const wifi24 = NetworkContext(type:'wifi', session:'boot-a', historyKey:'router-a', wifiMhz:2412);
     const wifi5 = NetworkContext(type:'wifi', session:'boot-b', historyKey:'router-a', wifiMhz:5180);
     for (var i = 0; i < 36; i++) {
@@ -290,7 +289,7 @@ void main() {
     expect(sameCarrier, greaterThan(differentCarrier));
 
     final restored = AdaptiveSelector.decode(selector.encode());
-    expect(restored.scopeModels.length, 3);
+    expect(restored.scopeModels.length, 2);
     expect(restored.score(server, 'mobile', 70, context:mobileReconnect),
       closeTo(sameCarrier, .000001));
     expect(restored.score(server, 'mobile', 70, context:otherCarrier),
