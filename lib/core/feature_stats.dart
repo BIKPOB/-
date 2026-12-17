@@ -31,6 +31,9 @@ class FeatureStats {
   /// Properties read from the profile link. Never throws.
   static List<String> featuresOf(VpnServer server) {
     final features = <String>['proto:${server.protocol}', 'port:${server.port}', 'src:${server.source}'];
+    // General transport evidence applies to WG/AWG, Shadowsocks and VLESS,
+    // not only the VLESS-specific `type` query parameter below.
+    features.add('transport:${server.transport.toLowerCase()}');
     var query = const <String, String>{};
     if (server.protocol == 'vless') {
       try { query = Uri.parse(server.profile.split('#').first).queryParameters; } catch (_) { /* Odd link: use what we have. */ }
@@ -72,6 +75,7 @@ class FeatureStats {
     if (feature.startsWith('sni:')) return 1.0;
     if (feature.startsWith('dom:') || feature.startsWith('net24:')) return .8;
     if (feature.startsWith('sec:') || feature.startsWith('net:') || feature.startsWith('port:')) return .6;
+    if (feature.startsWith('transport:')) return .6;
     if (feature.startsWith('flow:')) return .4;
     return .3; // proto, src
   }
