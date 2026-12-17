@@ -108,6 +108,7 @@ class AdaptiveSelector {
     final clock = (now ?? DateTime.now()).toUtc();
     journal.add({'time': clock.toIso8601String(),
       'profile': key(server, context.environmentKey), 'profileId': profileId(server), 'network': context.type,
+      'learningScope': context.learningScope,
       'protocol': server.protocol, 'outcome': outcome, 'bytesPerSecond': speed,
       'verifiedLatencyMs': verifiedLatencyMs});
     while (journal.length > journalLimit) { journal.removeAt(0); }
@@ -126,6 +127,7 @@ class AdaptiveSelector {
         'time': clock.toIso8601String(),
         'networkKey': key(server, context.environmentKey),
         'network': context.type,
+        'learningScope': context.learningScope,
         'verifiedLatencyMs': verifiedLatencyMs,
       });
       if (contexts.length > 3) { contexts.removeRange(3, contexts.length); }
@@ -192,7 +194,12 @@ class AdaptiveSelector {
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(days: 7)) { continue; }
-      final networkWeight = exact ? 1.0 : row['network'] == context.type ? .30 : .12;
+      final recordedScope = row['learningScope'];
+      final networkWeight = exact ? 1.0
+          : recordedScope is String
+              ? recordedScope == context.learningScope ? 1.0
+                  : context.type == 'mobile' && recordedScope.startsWith('mobile|') ? .08 : .05
+              : row['network'] == context.type ? .12 : .06;
       final ageWeight = 1 / (1 + age.inHours / 24.0);
       final weight = networkWeight * ageWeight;
       switch (row['outcome']) {
@@ -218,7 +225,12 @@ class AdaptiveSelector {
         final age = clock.difference(stamp.toUtc());
         if (age.isNegative || age >= const Duration(days: 7)) { continue; }
         final exact = proof['networkKey'] == sameNetwork;
-        final weight = (exact ? 1.0 : proof['network'] == context.type ? .30 : .12) /
+        final recordedScope = proof['learningScope'];
+        final scopeMatch = recordedScope is String && recordedScope == context.learningScope;
+        final weight = (exact ? 1.0 : scopeMatch ? 1.0
+            : recordedScope is String
+                ? context.type == 'mobile' && recordedScope.startsWith('mobile|') ? .08 : .05
+                : proof['network'] == context.type ? .12 : .06) /
             (1 + age.inHours / 24.0);
         good += weight;
       }
