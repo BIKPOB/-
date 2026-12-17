@@ -54,8 +54,14 @@ double experienceRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime
     if (stamp == null) continue;
     final age = clock.difference(stamp.toUtc());
     if (age.isNegative || age >= const Duration(days: 7)) continue;
-    final weight = (exact ? 1.0 : row['network'] == c.type ? .30 : .12) /
-        (1 + age.inHours / 24.0);
+    final recordedScope = row['learningScope'];
+    final scopeMatch = recordedScope is String && recordedScope == c.learningScope;
+    final networkWeight = exact ? 1.0
+        : recordedScope is String
+            ? scopeMatch ? .30
+                : c.type == 'mobile' && recordedScope.startsWith('mobile|') ? .08 : .05
+            : row['network'] == c.type ? .12 : .06;
+    final weight = networkWeight / (1 + age.inHours / 24.0);
     switch (row['outcome']) {
       case 'verified':
       case 'usable':
@@ -77,8 +83,13 @@ double experienceRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(days: 7)) continue;
       final exact = proof['networkKey'] == same;
-      good += (exact ? 1.0 : proof['network'] == c.type ? .30 : .12) /
-          (1 + age.inHours / 24.0);
+      final recordedScope = proof['learningScope'];
+      final scopeMatch = recordedScope is String && recordedScope == c.learningScope;
+      final weight = exact ? 1.0 : scopeMatch ? .30
+          : recordedScope is String
+              ? c.type == 'mobile' && recordedScope.startsWith('mobile|') ? .08 : .05
+              : proof['network'] == c.type ? .12 : .06;
+      good += weight / (1 + age.inHours / 24.0);
     }
   }
   return (1 + good) / (2 + good + bad);
