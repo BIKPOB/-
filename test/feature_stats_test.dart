@@ -7,8 +7,8 @@ VpnServer vless(String id, String host, {int port = 443, String source = 'test',
     String query = 'security=reality&type=tcp&sni=www.example.com&flow=xtls-rprx-vision'}) =>
   VpnServer(id: id, name: '', country: '', countryCode: '', host: host, port: port, transport: 'tcp',
     profile: 'vless://12345678-1234-1234-1234-123456789abc@$host:$port?$query', source: source, protocol: 'vless');
-VpnServer shadow(String id, String host, {int port = 8388, String source = 'other'}) =>
-  VpnServer(id: id, name: '', country: '', countryCode: '', host: host, port: port, transport: 'tcp',
+VpnServer shadow(String id, String host, {int port = 8388, String source = 'other', String transport = 'tcp'}) =>
+  VpnServer(id: id, name: '', country: '', countryCode: '', host: host, port: port, transport: transport,
     profile: 'ss://YWVzLTI1Ni1nY206cGFzcw@$host:$port', source: source, protocol: 'shadowsocks');
 final t0 = DateTime.utc(2026, 11, 30);
 
@@ -23,6 +23,20 @@ void main() {
     final ss = FeatureStats.featuresOf(shadow('c', '198.51.100.9'));
     expect(ss, containsAll(['proto:shadowsocks', 'port:8388', 'src:other', 'net24:198.51.100']));
     expect(ss.any((f) => f.startsWith('sec:') || f.startsWith('sni:')), isFalse);
+  });
+
+  test('transport evidence generalizes across protocols on the same network', () {
+    final failedWireGuardUdp = VpnServer(id: 'wg-failed', name: '', country: '',
+      countryCode: '--', host: '203.0.113.7', port: 51820, transport: 'udp',
+      source: 'wg-source', protocol: 'wireguard', profile: '[Interface]');
+    final stats = FeatureStats()
+      ..record('wifi', failedWireGuardUdp, false, t0);
+    final udpCandidate = shadow('ss-udp', 'node.example.net', transport: 'udp');
+    final tcpCandidate = shadow('ss-tcp', 'other.example.org', transport: 'tcp');
+    expect(FeatureStats.featuresOf(failedWireGuardUdp), contains('transport:udp'));
+    expect(stats.score('wifi', udpCandidate, t0),
+      lessThan(stats.score('wifi', tcpCandidate, t0)),
+      reason: 'A measured UDP transport failure should inform other UDP candidates, not TCP');
   });
 
   test('without evidence the score is neutral', () {
