@@ -197,7 +197,7 @@ class AdaptiveSelector {
       final recordedScope = row['learningScope'];
       final networkWeight = exact ? 1.0
           : recordedScope is String
-              ? recordedScope == context.learningScope ? 1.0
+              ? recordedScope == context.learningScope ? .30
                   : context.type == 'mobile' && recordedScope.startsWith('mobile|') ? .08 : .05
               : row['network'] == context.type ? .12 : .06;
       final ageWeight = 1 / (1 + age.inHours / 24.0);
