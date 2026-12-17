@@ -330,10 +330,24 @@ class AdaptiveSelector {
           return selector;
         }
       }
-      final records = Map<String, dynamic>.from(j['history'] as Map);
-      if (records.length > historyLimit) return selector;
-      final parsed = records.map((k, v) => MapEntry(k, (v as List).cast<int>()));
-      if (parsed.values.any((r) => r.length != 2 || r[0] < 0 || r[1] < r[0])) return selector;
+      // History counters are useful but independent of the journal and
+      // verified proofs. Skip malformed entries individually instead of
+      // discarding every validated record when one counter is damaged.
+      final parsed = <String, List<int>>{};
+      final records = j['history'];
+      if (records is Map) {
+        for (final entry in records.entries) {
+          if (parsed.length >= historyLimit) break;
+          if (entry.key is! String || entry.value is! List ||
+              (entry.value as List).length != 2) continue;
+          final values = entry.value as List;
+          if (values.any((value) => value is! int)) continue;
+          final successes = values[0] as int;
+          final attempts = values[1] as int;
+          if (successes < 0 || attempts < successes) continue;
+          parsed[entry.key as String] = [successes, attempts];
+        }
+      }
       final entries = j['journal'];
       if (entries is List && entries.length <= journalLimit) {
         for (final entry in entries) {
