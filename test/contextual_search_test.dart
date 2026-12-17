@@ -56,6 +56,35 @@ void main() {
     expect(SourceReliability.decode(policy.encode()).estimate(good, wifi,
       now:clock).mean, closeTo(after, .00001));
   });
+  test('source learning separates Wi-Fi networks but pools mobile sessions by carrier', () {
+    final policy = SourceReliability();
+    final now = DateTime.utc(2026, 12, 17);
+    final server = candidate('scope-test', 'shared-source');
+    const wifiA = NetworkContext(type:'wifi', session:'boot-a', historyKey:'router-a', wifiMhz:2412);
+    const wifiAReconnect = NetworkContext(type:'wifi', session:'boot-b', historyKey:'router-a', wifiMhz:2412);
+    const wifiB = NetworkContext(type:'wifi', session:'boot-c', historyKey:'router-b', wifiMhz:2412);
+    const wifiA5Ghz = NetworkContext(type:'wifi', session:'boot-d', historyKey:'router-a', wifiMhz:5180);
+    const mobileA = NetworkContext(type:'mobile', session:'mobile-session-a',
+      operator:'25002', simOperator:'25002', roaming:false);
+    const mobileReconnect = NetworkContext(type:'mobile', session:'mobile-session-b',
+      operator:'25002', simOperator:'25002', roaming:false);
+    const otherCarrier = NetworkContext(type:'mobile', session:'mobile-session-c',
+      operator:'25020', simOperator:'25020', roaming:false);
+
+    policy.observe(server, wifiA, verifiedVpn:true, now:now);
+    expect(policy.estimate(server, wifiAReconnect, now:now).exposure, 1,
+      reason:'A reconnect to the same pseudonymous Wi-Fi scope should reuse learning');
+    expect(policy.estimate(server, wifiB, now:now).exposure, 0,
+      reason:'A different Wi-Fi network must have its own source forecast');
+    expect(policy.estimate(server, wifiA5Ghz, now:now).exposure, 0,
+      reason:'A different Wi-Fi band has a separate source-level context');
+
+    policy.observe(server, mobileA, verifiedVpn:true, now:now);
+    expect(policy.estimate(server, mobileReconnect, now:now).exposure, 1,
+      reason:'Mobile carrier evidence should survive a new mobile session');
+    expect(policy.estimate(server, otherCarrier, now:now).exposure, 0,
+      reason:'Mobile evidence must not cross carrier/SIM scopes');
+  });
   test('source learning changes search order in a controlled full-outcome fixture', () {
     final policy = SourceReliability();
     final clock = DateTime.utc(2026, 11, 9);
