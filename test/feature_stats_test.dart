@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/core/feature_stats.dart';
 import 'package:quiet_vpn/core/models.dart';
+import 'package:quiet_vpn/core/network_context.dart';
 
 VpnServer vless(String id, String host, {int port = 443, String source = 'test',
     String query = 'security=reality&type=tcp&sni=www.example.com&flow=xtls-rprx-vision'}) =>
@@ -37,6 +38,30 @@ void main() {
     expect(stats.score('wifi', udpCandidate, t0),
       lessThan(stats.score('wifi', tcpCandidate, t0)),
       reason: 'A measured UDP transport failure should inform other UDP candidates, not TCP');
+  });
+
+  test('property learning persists by durable Wi-Fi and mobile scopes', () {
+    final server = vless('scope', '203.0.113.7');
+    final stats = FeatureStats();
+    const wifi24 = NetworkContext(type:'wifi', session:'boot-a', historyKey:'router-a', wifiMhz:2412);
+    const wifi24Reconnect = NetworkContext(type:'wifi', session:'boot-b', historyKey:'router-a', wifiMhz:2412);
+    const wifi5 = NetworkContext(type:'wifi', session:'boot-c', historyKey:'router-a', wifiMhz:5180);
+    const otherWifi = NetworkContext(type:'wifi', session:'boot-d', historyKey:'router-b', wifiMhz:2412);
+    stats.record(wifi24.sourceLearningScope, server, false, t0);
+    expect(stats.score(wifi24Reconnect.sourceLearningScope, server, t0), lessThan(.5));
+    expect(stats.score(wifi5.sourceLearningScope, server, t0), .5);
+    expect(stats.score(otherWifi.sourceLearningScope, server, t0), .5);
+
+    const mobileA = NetworkContext(type:'mobile', session:'mobile-a',
+      operator:'25002', simOperator:'25002', roaming:false, radio:13);
+    const mobileReconnect = NetworkContext(type:'mobile', session:'mobile-b',
+      operator:'25002', simOperator:'25002', roaming:false, radio:20);
+    const otherCarrier = NetworkContext(type:'mobile', session:'mobile-c',
+      operator:'25020', simOperator:'25020', roaming:false, radio:13);
+    stats.record(mobileA.sourceLearningScope, server, false, t0);
+    final restored = FeatureStats(stats.toJson());
+    expect(restored.score(mobileReconnect.sourceLearningScope, server, t0), lessThan(.5));
+    expect(restored.score(otherCarrier.sourceLearningScope, server, t0), .5);
   });
 
   test('without evidence the score is neutral', () {
