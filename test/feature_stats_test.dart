@@ -66,7 +66,7 @@ void main() {
 
   test('properties of one machine fade within hours, properties of the network last for days', () {
     final stats = FeatureStats()..record('wifi', vless('a', '203.0.113.7'), false, t0);
-    final onlySubnet = shadow('e', '203.0.113.99'); // shares nothing with the failed server except the /24
+    final onlySubnet = shadow('e', '203.0.113.99', transport: 'udp'); // shares only the /24, not the failed TCP transport
     expect(stats.score('wifi', onlySubnet, t0), lessThan(.49));
     expect(stats.score('wifi', onlySubnet, t0.add(const Duration(days: 7))), closeTo(.5, 1e-6));
     final sameSni = vless('b', '198.51.100.1');
