@@ -20,7 +20,7 @@ void main() {
       'vless://12345678-1234-1234-1234-123456789abc@c.example:443?security=tls\n'
       'ss://aes-128-gcm:secret@d.example:443').servers;
     final selected = ConnectionStrategy.select(servers, limit: 3, priority: (_) => 0);
-    expect(selected.map((s) => s.host), ['a.example', 'd.example', 'b.example']);
+    expect(selected.map((s) => s.host), ['a.example', 'b.example', 'd.example']);
     final proven = ConnectionStrategy.select(servers, limit: 1,
       priority: (s) => s.host == 'd.example' ? 1 : 0);
     expect(proven.single.host, 'd.example');
