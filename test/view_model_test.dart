@@ -203,6 +203,13 @@ class CountingAccessMonitor extends NetworkAccessMonitor {
     });
   }
 }
+class DirectInternetAccessMonitor extends NetworkAccessMonitor {
+  @override Future<NetworkAccessSnapshot> check(NetworkContext context,
+      {Duration timeout = const Duration(seconds:3)}) async =>
+    NetworkAccessSnapshot(context,DateTime.now(),{
+      'yandex.ru':20, 'vk.com':25, 'www.gstatic.com':35, 'cp.cloudflare.com':40,
+    });
+}
 class DelayedAccessMonitor extends CountingAccessMonitor {
   final started=Completer<void>(), release=Completer<void>();
   @override Future<NetworkAccessSnapshot> check(NetworkContext context,
@@ -1048,6 +1055,7 @@ void main() {
     final pool = [for (var n = 1; n <= 7; n++) VpnServer.fromJson({...server.toJson(),
       'id': 'node-$n', 'host': '9.9.9.$n', 'profile': server.profile.replaceAll('8.8.8.8', '9.9.9.$n')})];
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(probe: (_) async => const HealthResult(Reachability.reachable, 1)),
+      accessMonitor: DirectInternetAccessMonitor(),
       catalogLoader: () async => PublicCatalogResult(pool, false, 0), networkReader: () async => 'wifi',
       autoMonitor: ServerMonitor(probe: (_) async => const HealthResult(Reachability.reachable, 1)));
     try {
