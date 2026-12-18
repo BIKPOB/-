@@ -16,6 +16,14 @@ class NetworkContext {
   String get mobileLearningScope => mobileOperator == null
       ? 'mobile|unknown|${historyKey ?? session}'
       : 'mobile|$mobileOperator|${simOperator ?? "?"}|${roaming == true ? "roaming" : roaming == false ? "home" : "?"}';
+  /// Stable evidence scope, independent of transient connection sessions.
+  /// Wi-Fi bands stay isolated; LTE/5G on the same carrier/SIM/roaming group
+  /// deliberately share observations.
+  String get learningScope => type == 'wifi'
+      ? 'wifi|band-${wifiBand ?? 'unknown'}'
+      : type == 'mobile' ? mobileLearningScope
+      : type == 'ethernet' ? 'ethernet'
+      : 'other|${historyKey ?? session}';
   static String _carrierName(String? name, String fallback) {
     final value = name?.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '').trim() ?? '';
     final normalized = value.toLowerCase().replaceAll(RegExp(r'[\s_-]'), '');

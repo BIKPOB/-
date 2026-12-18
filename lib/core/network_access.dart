@@ -47,10 +47,20 @@ class NetworkAccessSnapshot {
       context.environmentKey == current.environmentKey &&
       context.sameConnection(current) && !now.difference(time).isNegative &&
       now.difference(time) < maxAge;
-  String learningOutcome(String outcome, NetworkContext current, DateTime now) =>
-      fresh(current, now) && possibleRestrictions &&
-          (outcome == 'unconfirmed' || outcome == 'slow_or_unstable')
-      ? 'network_limited' : outcome;
+  String learningOutcome(String outcome, NetworkContext current, DateTime now) {
+    final tunnelFailure = outcome == 'unconfirmed' || outcome == 'slow_or_unstable';
+    final proxyFailure = outcome == 'proxy_unconfirmed';
+    if (!tunnelFailure && !proxyFailure) return outcome;
+    // A stale or mismatched baseline cannot attribute a failure to a server.
+    if (!fresh(current, now)) return 'network_uncertain';
+    // If neither domestic nor external HTTPS works, the device has no
+    // confirmed direct internet path. Do not teach this as a server failure.
+    if (domestic == 0 && external == 0) return 'network_unavailable';
+    // Domestic HTTPS works while both external controls fail: an unconfirmed
+    // VPN tunnel is evidence about the access network, not this server.
+    if (tunnelFailure && domestic > 0 && external == 0) return 'network_limited';
+    return outcome;
+  }
   String get label => possibleRestrictions
       ? 'Возможны ограничения сети: российские HTTPS-адреса отвечают, внешние не подтверждены'
       : external == 2 ? 'Оба внешних HTTPS-адреса доступны'

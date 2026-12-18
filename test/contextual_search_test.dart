@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quiet_vpn/core/adaptive_selector.dart';
 import 'package:quiet_vpn/core/contextual_search.dart';
 import 'package:quiet_vpn/core/models.dart';
 import 'package:quiet_vpn/core/network_context.dart';
@@ -29,6 +30,32 @@ void main() {
   });
   const wifi = NetworkContext(type:'wifi', session:'home');
   const mobile = NetworkContext(type:'mobile', session:'lte');
+  test('tunnel outcome learning follows stable band and carrier scopes', () {
+    final server = candidate('scope-test', 'source');
+    final selector = AdaptiveSelector();
+    final now = DateTime.utc(2026, 12, 17);
+    final wifi24 = NetworkContext(type:'wifi', session:'session-a', wifiMhz:2412);
+    final wifi5 = NetworkContext(type:'wifi', session:'session-b', wifiMhz:5180);
+    selector.record(server, wifi24, 'verified', verifiedLatencyMs:42, now:now);
+    expect(selector.experienceScore(server, wifi24, now:now), greaterThan(.6));
+    expect(selector.experienceScore(server, wifi5, now:now), lessThan(.53),
+      reason:'A 2.4 GHz tunnel success must not become strong 5 GHz evidence');
+
+    final lte = NetworkContext(type:'mobile', session:'lte-session',
+      operator:'25099', simOperator:'25099', roaming:false, radio:13);
+    final nr = NetworkContext(type:'mobile', session:'nr-session',
+      operator:'25099', simOperator:'25099', roaming:false, radio:20);
+    final otherCarrier = NetworkContext(type:'mobile', session:'other-session',
+      operator:'25001', simOperator:'25001', roaming:false, radio:13);
+    selector.record(server, lte, 'verified', verifiedLatencyMs:38, now:now);
+    expect(selector.experienceScore(server, nr, now:now), greaterThan(.55),
+      reason:'LTE and 5G on the same carrier/SIM should share evidence');
+    expect(selector.experienceScore(server, otherCarrier, now:now), lessThan(.54),
+      reason:'A different mobile operator must not inherit strong tunnel confidence');
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.experienceScore(server, wifi5, now:now),
+      closeTo(selector.experienceScore(server, wifi5, now:now), .00001));
+  });
   test('source learning uses only real VPN verification and weak failure penalties', () {
     final good = candidate('a', 'tested-source');
     final other = candidate('b', 'unknown-source');

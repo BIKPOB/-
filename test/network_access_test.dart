@@ -56,14 +56,37 @@ void main() {
     expect(result.fresh(const NetworkContext(type:'mobile',session:'lte-a',operator:'25002',vpnPresent:true,ownVpn:true),now),isFalse);
   });
 
-  test('restricted failures do not penalize servers but success remains evidence', () {
+  test('restricted failures do not penalize tunnel candidates but proxy evidence stays scoped', () {
     final result = snapshot();
     expect(result.learningOutcome('unconfirmed',network,now),'network_limited');
     expect(result.learningOutcome('slow_or_unstable',network,now),'network_limited');
     expect(result.learningOutcome('verified',network,now),'verified');
     expect(result.learningOutcome('usable',network,now),'usable');
-    expect(result.learningOutcome('unconfirmed',network,now.add(const Duration(minutes:6))),'unconfirmed');
-    expect(snapshot(domestic:null).learningOutcome('unconfirmed',network,now),'unconfirmed');
+    expect(result.learningOutcome('unconfirmed',network,now.add(const Duration(minutes:6))),'network_uncertain');
+    // A partially working external route is enough to avoid calling the
+    // whole access network unavailable; candidate-specific evidence remains.
+    final partial = NetworkAccessSnapshot(network, now, {
+      'yandex.ru': null, 'vk.com': null,
+      'www.gstatic.com': 70, 'cp.cloudflare.com': null,
+    });
+    expect(partial.learningOutcome('unconfirmed',network,now),'unconfirmed');
+    expect(partial.learningOutcome('proxy_unconfirmed',network,now),'proxy_unconfirmed');
+  });
+
+  test('no direct HTTPS response is not attributed to the VPN server', () {
+    final unavailable = snapshot(domestic:null, external:null);
+    expect(unavailable.learningOutcome('unconfirmed',network,now),'network_unavailable');
+    expect(unavailable.learningOutcome('slow_or_unstable',network,now),'network_unavailable');
+    expect(unavailable.learningOutcome('proxy_unconfirmed',network,now),'network_unavailable');
+    expect(unavailable.learningOutcome('verified',network,now),'verified');
+  });
+
+  test('stale or different-network baseline is always inconclusive for failures', () {
+    final result = snapshot();
+    expect(result.learningOutcome('unconfirmed',network,now.add(const Duration(minutes:6))),'network_uncertain');
+    expect(result.learningOutcome('proxy_unconfirmed',network,now.add(const Duration(minutes:6))),'network_uncertain');
+    const changed = NetworkContext(type:'mobile',session:'other-lte',operator:'25002');
+    expect(result.learningOutcome('unconfirmed',changed,now),'network_uncertain');
   });
 
   test('all four controls start concurrently and retain measured durations', () async {
