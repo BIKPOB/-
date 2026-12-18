@@ -14,14 +14,24 @@ class FeatureStats {
     for (final network in stored.entries) {
       final rows = network.value;
       if (rows is! Map) continue;
+      if (network.key is! String || (network.key as String).isEmpty ||
+          (network.key as String).length > 256) continue;
       final parsed = <String, List<double>>{};
       for (final row in rows.entries) {
         final value = row.value;
-        if (row.key is! String || value is! List || value.length != 3 || value.any((n) => n is! num)) continue;
-        parsed[row.key as String] = [for (final n in value) (n as num).toDouble()];
+        if (row.key is! String || (row.key as String).isEmpty ||
+            (row.key as String).length > 256 || value is! List ||
+            value.length != 3 || value.any((n) => n is! num || !n.isFinite)) continue;
+        final numbers = [for (final n in value) (n as num).toDouble()];
+        // Counts and timestamps are persisted model inputs. Reject malformed or
+        // hostile values rather than allowing NaN/negative evidence into ranking.
+        if (numbers[0] < 0 || numbers[1] < 0 || numbers[2] < 0 ||
+            numbers[0] > 100000 || numbers[1] > 100000) continue;
+        parsed[row.key as String] = numbers;
       }
-      if (network.key is String && parsed.isNotEmpty) _networks[network.key as String] = parsed;
+      if (parsed.isNotEmpty) _networks[network.key as String] = parsed;
     }
+    _prune();
   }
 
   static const maxNetworks = 8, maxFeaturesPerNetwork = 300;
