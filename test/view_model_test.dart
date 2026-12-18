@@ -374,6 +374,11 @@ class FailedEngine extends ControlledEngine {
     controller.add(const EngineEvent(ConnectionState.error, 'unconfirmed transport'));
   }
 }
+class CandidateFailedEngine extends FailedEngine implements CandidateHost {
+  @override Future<String> resolveCandidate(String host) async => host;
+  @override Future<void> startCandidates(String configuration) async {}
+  @override Future<void> stopCandidates() async {}
+}
 class BaseNetworkErrorEngine extends ControlledEngine {
   @override Future<void> connect(VpnServer server, Credentials? credentials) async {
     connects++;
@@ -1051,7 +1056,9 @@ void main() {
     } finally { vm.dispose(); await engine.dispose(); }
   });
   test('quick search exhausts distinct same-source candidates across two rounds', () async {
-    final engine = FailedEngine();
+    // CandidateHost enables the direct HTTPS preflight used to attribute
+    // failed tunnel attempts. Without it this fixture never obtains a baseline.
+    final engine = CandidateFailedEngine();
     final pool = [for (var n = 1; n <= 7; n++) VpnServer.fromJson({...server.toJson(),
       'id': 'node-$n', 'host': '9.9.9.$n', 'profile': server.profile.replaceAll('8.8.8.8', '9.9.9.$n')})];
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(probe: (_) async => const HealthResult(Reachability.reachable, 1)),
