@@ -448,7 +448,7 @@ class AdaptiveSelector {
       // Samples describe the restored weights, not the retained journal.
       // Do not claim training progress when the serialized model was rejected.
       final sampleCount = j['samples'];
-      selector.samples = version == 4 && restored != null &&
+      selector.samples = (version == 4 || version == 5) && restored != null &&
           sampleCount is int && sampleCount >= 0 ? sampleCount : 0;
     } catch (_) {
       return AdaptiveSelector();
