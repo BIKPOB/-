@@ -117,7 +117,9 @@ void main() {
     final restored = FeatureStats(jsonDecode(jsonEncode(stats.toJson())));
     expect(restored.score('wifi', probe, t0), closeTo(stats.score('wifi', probe, t0), 1e-9));
     for (final damaged in <Object?>[null, 42, 'text', {'wifi': 'broken'}, {'wifi': {'f': [1, 2]}},
-        {'wifi': {'f': [1, 'x', 3]}}, {7: {'f': [1, 2, 3]}}]) {
+        {'wifi': {'f': [1, 'x', 3]}}, {'wifi': {'f': [double.nan, 0, 1]}},
+        {'wifi': {'f': [-1, 0, 1]}}, {'wifi': {'f': [0, double.infinity, 1]}},
+        {7: {'f': [1, 2, 3]}}]) {
       expect(FeatureStats(damaged).score('wifi', probe, t0), closeTo(.5, 1e-12));
     }
   });
