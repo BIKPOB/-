@@ -426,10 +426,15 @@ class VpnViewModel extends ChangeNotifier {
     // Never turn an interrupted/failed preflight into a negative training label.
     final proved = outcome == 'verified' || outcome == 'usable';
     // A common network failure must not condemn a subscription/server.
+    final failureNeedsAttribution = outcome == 'unconfirmed' ||
+        outcome == 'slow_or_unstable' || outcome == 'proxy_unconfirmed';
     final recorded = _searchRecovery && !proved &&
         (outcome == 'unconfirmed' || outcome == 'slow_or_unstable')
         ? 'recovery_unconfirmed'
-        : _searchAccess?.learningOutcome(outcome, context, DateTime.now()) ?? outcome;
+        : failureNeedsAttribution
+            ? _searchAccess?.learningOutcome(outcome, context, DateTime.now()) ??
+                'network_uncertain'
+            : _searchAccess?.learningOutcome(outcome, context, DateTime.now()) ?? outcome;
     // Train both sides of the on-device model, but only on outcomes classified
     // as server-specific VPN evidence. Proxy-only, interrupted and ambiguous
     // network observations never become negative labels.
