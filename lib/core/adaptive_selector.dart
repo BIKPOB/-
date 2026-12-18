@@ -437,7 +437,9 @@ class AdaptiveSelector {
       if (version == 5 && scoped is Map && scoped.length <= scopeModelLimit) {
         for (final entry in scoped.entries) {
           if (entry.key is! String || (entry.key as String).isEmpty ||
-              (entry.key as String).length > 256) continue;
+              (entry.key as String).length > 256) {
+            continue;
+          }
           final local = NeuralModel.fromJson(entry.value);
           if (local != null) selector.scopeModels[entry.key as String] = local;
         }
