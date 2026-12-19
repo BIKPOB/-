@@ -1,5 +1,28 @@
 /// Fixed phrases only: never exports remote addresses, credentials or raw logs.
 class XrayFailure {
+  /// True when the failure belongs to the local Windows/Xray tunnel runtime,
+  /// not to the remote VPN profile. Such events must never train a server as bad.
+  static bool isLocalRuntimeFailure(String? text) {
+    if (text == null || text.isEmpty) return false;
+    final lower = text.toLowerCase();
+    const markers = [
+      'vpn-адаптер или ресурс уже существует',
+      'vpn-адаптер ещё не готов',
+      'не удалось запустить tun-интерфейс',
+      'не удалось настроить маршруты tun',
+      'не удалось назначить адреса tun',
+      'не удалось настроить метрику или mtu tun',
+      'не удалось назначить dns tun',
+      'windows filtering platform:',
+      'windows отказала в доступе',
+      'служба фильтрации windows недоступна',
+      'ошибка устройства vpn',
+      'не удалось создать vpn-адаптер',
+      'локальный порт уже занят',
+    ];
+    return markers.any(lower.contains);
+  }
+
   static String? explain(String text) {
     final lower = text.toLowerCase();
     const reasons = {

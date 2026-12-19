@@ -11,7 +11,11 @@ import 'resolve_cache.dart';
 import 'selection_policy.dart';
 
 class CandidateResult {
-  const CandidateResult(this.server, this.latencyMs, this.speeds, this.error);
+  const CandidateResult(this.server, this.latencyMs, this.speeds, this.error, {this.terminalFailure = false});
+  /// Only malformed profiles are terminal. Resolver failures are inconclusive:
+  /// the native tunnel engine may resolve the hostname through another path.
+  /// HTTPS failures are also inconclusive and remain fallback candidates.
+  final bool terminalFailure;
   final VpnServer server;
   final int? latencyMs;
   final List<int> speeds;
@@ -196,7 +200,7 @@ class CandidateLab {
             ProxyProfile.parse(s.profile);
           } catch(e) {
             // An unparsable profile is rejected here, before it can cost a core start.
-            if(live()) record(CandidateResult(s,null,[], 'Профиль не разобран: ${e.runtimeType}'));
+            if(live()) record(CandidateResult(s,null,[], 'Профиль не разобран: ${e.runtimeType}', terminalFailure:true));
             return;
           }
           try {

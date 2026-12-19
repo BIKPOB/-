@@ -264,5 +264,66 @@ void main() {
     expect(restored.recentSpeed(server, wifi, now: DateTime.utc(2026, 12, 15, 12)), 120000);
   });
 
+  test('neural forecasts are isolated by Wi-Fi band and shared across mobile sessions per carrier', () {
+    final selector = AdaptiveSelector();
+    const wifi24 = NetworkContext(type:'wifi', session:'boot-a', historyKey:'router-a', wifiMhz:2412);
+    const wifi5 = NetworkContext(type:'wifi', session:'boot-b', historyKey:'router-a', wifiMhz:5180);
+    for (var i = 0; i < 36; i++) {
+      selector.observe(server, 'wifi', 60, success:true, context:wifi24, reward:.95);
+    }
+    final trainedWifi = selector.score(server, 'wifi', 60, context:wifi24);
+    final otherBand = selector.score(server, 'wifi', 60, context:wifi5);
+    expect(trainedWifi, greaterThan(otherBand));
+
+    const mobileA = NetworkContext(type:'mobile', session:'mobile-a',
+      operator:'25002', simOperator:'25002', roaming:false, radio:13);
+    const mobileReconnect = NetworkContext(type:'mobile', session:'mobile-b',
+      operator:'25002', simOperator:'25002', roaming:false, radio:13);
+    const otherCarrier = NetworkContext(type:'mobile', session:'mobile-c',
+      operator:'25020', simOperator:'25020', roaming:false, radio:13);
+    for (var i = 0; i < 36; i++) {
+      selector.observe(server, 'mobile', 70, success:true, context:mobileA, reward:.95);
+    }
+    final sameCarrier = selector.score(server, 'mobile', 70, context:mobileReconnect);
+    final differentCarrier = selector.score(server, 'mobile', 70, context:otherCarrier);
+    expect(sameCarrier, greaterThan(differentCarrier));
+
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.scopeModels.length, 2);
+    expect(restored.score(server, 'mobile', 70, context:mobileReconnect),
+      closeTo(sameCarrier, .000001));
+    expect(restored.score(server, 'mobile', 70, context:otherCarrier),
+      closeTo(differentCarrier, .000001));
+  });
+
+  test('speed forecast uses conservative repeated full-tunnel samples only', () {
+    final model = AdaptiveSelector();
+    const wifi = NetworkContext(type:'wifi', session:'home');
+    const mobile = NetworkContext(type:'mobile', session:'lte');
+    final now = DateTime.utc(2026, 12, 16);
+    model.record(server, wifi, 'usable', speed:400000, now:now);
+    model.record(server, wifi, 'verified', speed:600000, now:now.add(const Duration(minutes:1)));
+    model.record(server, wifi, 'usable', speed:800000, now:now.add(const Duration(minutes:2)));
+    // A faster proxy-only result is not evidence of full-TUN throughput.
+    model.record(server, wifi, 'proxy_verified', speed:5000000, now:now.add(const Duration(minutes:3)));
+    model.record(server, mobile, 'usable', speed:9000000, now:now.add(const Duration(minutes:4)));
+    final forecast = model.speedForecast(server, wifi, now:now.add(const Duration(minutes:5)));
+    expect(forecast.samples, 3);
+    expect(forecast.median, 600000);
+    expect(forecast.lowerBound, 400000);
+    expect(forecast.stability, closeTo(.5, .001));
+    expect(forecast.confidence, 1);
+    expect(model.recentSpeed(server, wifi, now:now.add(const Duration(minutes:5))), 800000);
+  });
+
+  test('proxy-only speed does not become a full-tunnel speed forecast', () {
+    final model = AdaptiveSelector();
+    const wifi = NetworkContext(type:'wifi');
+    model.record(server, wifi, 'proxy_verified', speed:9000000);
+    expect(model.speedForecast(server, wifi).samples, 0);
+    expect(model.recentSpeed(server, wifi), 0);
+  });
+
+
 }
 

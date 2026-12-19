@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/core/contextual_search.dart';
 import 'package:quiet_vpn/core/models.dart';
@@ -9,6 +11,20 @@ VpnServer candidate(String name, String source, {String protocol = 'vless'}) =>
     profile:'$protocol://$name.example:443', source:source, protocol:protocol);
 
 void main() {
+  test('proxy queue follows AI ranking within each protocol and excludes WireGuard', () {
+    final vlessBest = candidate('vless-best', 'a', protocol:'vless');
+    final vlessNext = candidate('vless-next', 'a', protocol:'vless');
+    final ssBest = candidate('ss-best', 'b', protocol:'shadowsocks');
+    final ssNext = candidate('ss-next', 'b', protocol:'shadowsocks');
+    final wg = candidate('wg', 'c', protocol:'wireguard');
+    final queue = ContextualSearchPlanner.proxyQueue(
+      ranked:[vlessBest, vlessNext, ssBest, ssNext, wg],
+      priority:(_) => 0,
+    );
+    expect(queue, isNot(contains(wg)));
+    expect(queue.indexOf(vlessBest), lessThan(queue.indexOf(vlessNext)));
+    expect(queue.indexOf(ssBest), lessThan(queue.indexOf(ssNext)));
+  });
   test('ranking snapshots changing evidence and deduplicates repeated profiles', () {
     final servers = [for (var i = 0; i < 8; i++) candidate('s$i', 'source-$i')];
     final reads = <String,int>{}, exposureReads = <String,int>{};
@@ -55,6 +71,57 @@ void main() {
     expect(aWeekLater.mean, closeTo(.5, .02));
     expect(SourceReliability.decode(policy.encode()).estimate(good, wifi,
       now:clock).mean, closeTo(after, .00001));
+  });
+  test('source learning separates Wi-Fi networks but pools mobile sessions by carrier', () {
+    final policy = SourceReliability();
+    final now = DateTime.utc(2026, 12, 17);
+    final server = candidate('scope-test', 'shared-source');
+    const wifiA = NetworkContext(type:'wifi', session:'boot-a', historyKey:'router-a', wifiMhz:2412);
+    const wifiAReconnect = NetworkContext(type:'wifi', session:'boot-b', historyKey:'router-a', wifiMhz:2412);
+    const wifiB = NetworkContext(type:'wifi', session:'boot-c', historyKey:'router-b', wifiMhz:2412);
+    const wifiA5Ghz = NetworkContext(type:'wifi', session:'boot-d', historyKey:'router-a', wifiMhz:5180);
+    const mobileA = NetworkContext(type:'mobile', session:'mobile-session-a',
+      operator:'25002', simOperator:'25002', roaming:false);
+    const mobileReconnect = NetworkContext(type:'mobile', session:'mobile-session-b',
+      operator:'25002', simOperator:'25002', roaming:false);
+    const otherCarrier = NetworkContext(type:'mobile', session:'mobile-session-c',
+      operator:'25020', simOperator:'25020', roaming:false);
+
+    policy.observe(server, wifiA, verifiedVpn:true, now:now);
+    expect(policy.estimate(server, wifiAReconnect, now:now).exposure, 1,
+      reason:'A reconnect to the same pseudonymous Wi-Fi scope should reuse learning');
+    expect(policy.estimate(server, wifiB, now:now).exposure, 0,
+      reason:'A different Wi-Fi network must have its own source forecast');
+    expect(policy.estimate(server, wifiA5Ghz, now:now).exposure, 0,
+      reason:'A different Wi-Fi band has a separate source-level context');
+
+    policy.observe(server, mobileA, verifiedVpn:true, now:now);
+    expect(policy.estimate(server, mobileReconnect, now:now).exposure, 1,
+      reason:'Mobile carrier evidence should survive a new mobile session');
+    expect(policy.estimate(server, otherCarrier, now:now).exposure, 0,
+      reason:'Mobile evidence must not cross carrier/SIM scopes');
+  });
+  test('legacy pooled Wi-Fi evidence survives as a weak prior without masking exploration', () {
+    final server = candidate('legacy', 'shared-source');
+    final now = DateTime.utc(2026, 12, 17);
+    final legacyKey = sha256.convert(utf8.encode('shared-source|vless|wifi')).toString();
+    final restored = SourceReliability.decode({
+      'version': 1,
+      'stats': {legacyKey: [4.0, 0.0, now.millisecondsSinceEpoch.toDouble()]},
+    });
+    const wifiA = NetworkContext(type:'wifi', session:'a', historyKey:'router-a');
+    const wifiB = NetworkContext(type:'wifi', session:'b', historyKey:'router-b');
+    final a = restored.estimate(server, wifiA, now:now);
+    final b = restored.estimate(server, wifiB, now:now);
+    expect(a.mean, greaterThan(.5));
+    expect(b.mean, greaterThan(.5),
+      reason:'Pre-split Wi-Fi evidence remains available as a weak global Wi-Fi prior');
+    expect(a.exposure, 0);
+    expect(b.exposure, 0,
+      reason:'Legacy pooled evidence must not count as evidence for either exact router');
+    restored.observe(server, wifiA, verifiedVpn:true, now:now);
+    expect(restored.estimate(server, wifiA, now:now).mean,
+      greaterThan(restored.estimate(server, wifiB, now:now).mean));
   });
   test('source learning changes search order in a controlled full-outcome fixture', () {
     final policy = SourceReliability();
