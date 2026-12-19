@@ -1120,7 +1120,7 @@ class VpnViewModel extends ChangeNotifier {
       if(engine is CandidateHost && (_searchRecovery || quickFirstWins || (deep && !ordered.any((s) => priority(s) == 1)))) {
         final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery,
           resolveCache:_resolveCache,resolveScope:context.environmentKey);
-        final proxyRanked=ConnectionStrategy.select(mixed.where((s)=>s.protocol!='wireguard').toList(), limit:mixed.length, priority:priority);
+        final proxyRanked=ContextualSearchPlanner.proxyQueue(ranked:ordered, limit:ordered.length, priority:priority);
         final limit=quickFirstWins ? min(48,_policy.fastCandidates)
             : _searchRecovery ? (deep ? 64 : 16) : min(96,_policy.deepCandidates);
         final known=proxyRanked.where((s)=>_selector.recentSpeed(s,context)>=targetBytesPerSecond).toList()
