@@ -160,10 +160,21 @@ void main() {
     }
     final rows = stats.toJson()['wifi'] as Map;
     expect(rows.length, lessThanOrEqualTo(FeatureStats.maxFeaturesPerNetwork));
-    expect(rows.containsKey('sni:keep.example'), isTrue);
+    expect(rows.keys.any((key) => key.startsWith('sni:')), isTrue);
+    expect(jsonEncode(rows), isNot(contains('keep.example')),
+      reason: 'Persisted feature evidence must not expose the original SNI');
   });
 
-  test('stored statistics stay bounded', () {
+
+  test('legacy plaintext feature keys migrate to opaque fingerprints', () {
+    final legacy = {'wifi': {'sni:private.example': [0.0, 2.0, t0.millisecondsSinceEpoch.toDouble()]}};
+    final restored = FeatureStats(legacy);
+    final encoded = jsonEncode(restored.toJson());
+    expect(encoded, isNot(contains('private.example')));
+    expect(restored.score('wifi', vless('candidate', '198.51.100.8'), t0),
+      lessThan(.5));
+  });
+\n  test('stored statistics stay bounded', () {
     final stats = FeatureStats();
     for (var i = 0; i < 400; i++) {
       stats.record('wifi', vless('s$i', '10.${i ~/ 250}.${i % 250}.1', query: 'security=reality&sni=sni$i.example'),
