@@ -11,6 +11,20 @@ VpnServer candidate(String name, String source, {String protocol = 'vless'}) =>
     profile:'$protocol://$name.example:443', source:source, protocol:protocol);
 
 void main() {
+  test('proxy queue follows AI ranking within each protocol and excludes WireGuard', () {
+    final vlessBest = candidate('vless-best', 'a', protocol:'vless');
+    final vlessNext = candidate('vless-next', 'a', protocol:'vless');
+    final ssBest = candidate('ss-best', 'b', protocol:'shadowsocks');
+    final ssNext = candidate('ss-next', 'b', protocol:'shadowsocks');
+    final wg = candidate('wg', 'c', protocol:'wireguard');
+    final queue = ContextualSearchPlanner.proxyQueue(
+      ranked:[vlessBest, vlessNext, ssBest, ssNext, wg],
+      priority:(_) => 0,
+    );
+    expect(queue, isNot(contains(wg)));
+    expect(queue.indexOf(vlessBest), lessThan(queue.indexOf(vlessNext)));
+    expect(queue.indexOf(ssBest), lessThan(queue.indexOf(ssNext)));
+  });
   test('ranking snapshots changing evidence and deduplicates repeated profiles', () {
     final servers = [for (var i = 0; i < 8; i++) candidate('s$i', 'source-$i')];
     final reads = <String,int>{}, exposureReads = <String,int>{};
