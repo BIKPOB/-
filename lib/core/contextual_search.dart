@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'models.dart';
+import 'connection_strategy.dart';
 import 'network_context.dart';
 
 /// A bounded, local, non-stationary Bernoulli source estimator.
@@ -109,6 +110,17 @@ class SourceReliability {
 /// Contextual ranking, constrained by a fixed 15-second search budget.
 /// Old connection/validation code is unchanged; this only chooses order.
 class ContextualSearchPlanner {
+  /// Build the proxy-only queue from the already predicted order. Protocol
+  /// round-robin remains in force, but the per-protocol AI ranking is retained.
+  static List<VpnServer> proxyQueue({
+    required List<VpnServer> ranked,
+    required int Function(VpnServer) priority,
+    int limit = 48,
+  }) {
+    final proxies = ranked.where((server) => server.protocol != 'wireguard').toList();
+    return ConnectionStrategy.select(proxies, limit: limit, priority: priority);
+  }
+
   static List<VpnServer> quick({
     required List<VpnServer> baseline,
     required List<VpnServer> historical,
