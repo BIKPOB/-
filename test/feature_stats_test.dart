@@ -174,7 +174,8 @@ void main() {
     expect(restored.score('wifi', vless('candidate', '198.51.100.8'), t0),
       lessThan(.5));
   });
-\n  test('stored statistics stay bounded', () {
+
+  test('stored statistics stay bounded', () {
     final stats = FeatureStats();
     for (var i = 0; i < 400; i++) {
       stats.record('wifi', vless('s$i', '10.${i ~/ 250}.${i % 250}.1', query: 'security=reality&sni=sni$i.example'),
