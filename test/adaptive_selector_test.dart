@@ -238,6 +238,23 @@ void main() {
     expect(restored.samples, 0);
     expect(restored.score(server, 'wifi', 65, context: wifi), inInclusiveRange(0, 1));
   });
+  test('malformed history counter is skipped without losing verified VPN evidence', () {
+    final original = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi', session: 'home');
+    final now = DateTime.utc(2026, 12, 19, 10);
+    original.record(server, wifi, 'usable', verifiedLatencyMs: 55, now: now);
+    original.observe(server, 'wifi', 55, success: true, context: wifi);
+    final encoded = jsonDecode(original.encode()) as Map<String, dynamic>;
+    final history = encoded['history'] as Map;
+    history['damaged-counter'] = [1, 'not-an-integer'];
+    final restored = AdaptiveSelector.decode(jsonEncode(encoded));
+    expect(restored.samples, 1);
+    expect(restored.history.length, 1);
+    expect(restored.journal.length, 1);
+    expect(restored.workedBefore(server, wifi, now: now), isTrue);
+    expect(restored.recentSpeed(server, wifi, now: now), 0);
+  });
+
   test('version-3 learning state migrates history but resets incompatible linear weights', () {
     final base = AdaptiveSelector();
     const wifi = NetworkContext(type: 'wifi');
