@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'models.dart';
 
 /// Per-network success/failure counts for server *properties* (SNI, port,
@@ -48,10 +50,14 @@ class FeatureStats {
     final kind = feature.substring(0, separator);
     final value = feature.substring(separator + 1);
     // Already migrated/hashed values remain stable across app restarts.
-    if (RegExp(r'^[0-9a-f]{64}
+    const hex = '0123456789abcdef';
+    if (value.length == 64 && value.split('').every(hex.contains)) return feature;
+    return '${kind}:${sha256.convert(utf8.encode(value))}';
+  }
+
+  static const maxNetworks = 8, maxFeaturesPerNetwork = 300;
   static const stableHalfLifeHours = 168.0, volatileHalfLifeHours = 12.0;
   final _networks = <String, Map<String, List<double>>>{};
-
   /// Properties read from the profile link. Never throws.
   static List<String> featuresOf(VpnServer server) {
     final features = <String>['proto:${server.protocol}', 'port:${server.port}', 'src:${server.source}'];
