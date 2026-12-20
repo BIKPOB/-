@@ -347,7 +347,9 @@ class AdaptiveSelector {
             final value = row[field];
             if (value != null && (value is! num || !value.isFinite || value < 0)) valid = false;
           }
-          if (valid) selector.journal.add(row);
+          if (valid) {
+            selector.journal.add(row);
+          }
         }
       }
       final proofs = j['proven'];
