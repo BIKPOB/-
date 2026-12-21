@@ -264,5 +264,26 @@ void main() {
     expect(restored.recentSpeed(server, wifi, now: DateTime.utc(2026, 12, 15, 12)), 120000);
   });
 
-}
+  test('one corrupt history counter does not discard valid model and VPN evidence', () {
+    final original = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi', session: 'home');
+    final now = DateTime.utc(2026, 12, 21, 10);
+    original.record(server, wifi, 'usable', verifiedLatencyMs: 55, now: now);
+    original.observe(server, 'wifi', 55, success: true, context: wifi);
+    final encoded = jsonDecode(original.encode()) as Map<String, dynamic>;
+    final history = encoded['history'] as Map<String, dynamic>;
+    history['broken-counter'] = 'truncated';
+    history['wrong-shape'] = [1];
+    history['negative-counter'] = [-1, 2];
 
+    final restored = AdaptiveSelector.decode(jsonEncode(encoded));
+    expect(restored.samples, original.samples);
+    expect(restored.history.length, 1);
+    expect(restored.journal.length, 1);
+    expect(restored.workedBefore(server, wifi, now: now), isTrue);
+    expect(restored.recentPriority(server, wifi, now: now), 1);
+    expect(restored.score(server, 'wifi', 55, context: wifi),
+      original.score(server, 'wifi', 55, context: wifi));
+  });
+
+}
