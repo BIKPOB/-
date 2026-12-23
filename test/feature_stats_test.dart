@@ -171,8 +171,10 @@ void main() {
     final restored = FeatureStats(legacy);
     final encoded = jsonEncode(restored.toJson());
     expect(encoded, isNot(contains('private.example')));
-    expect(restored.score('wifi', vless('candidate', '198.51.100.8'), t0),
-      lessThan(.5));
+    final candidate = vless('candidate', '198.51.100.8',
+      query: 'security=reality&type=tcp&sni=private.example&flow=xtls-rprx-vision');
+    expect(restored.score('wifi', candidate, t0), lessThan(.5),
+      reason: 'Legacy success/failure evidence must survive migration');
   });
 
   test('stored statistics stay bounded', () {
