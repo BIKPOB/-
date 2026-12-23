@@ -12,10 +12,14 @@ import 'models.dart';
 /// single machines only for hours. Local only; nothing is uploaded.
 class FeatureStats {
   FeatureStats([Object? stored]) {
-    if (stored is! Map) return;
+    if (stored is! Map) {
+      return;
+    }
     for (final network in stored.entries) {
       final rows = network.value;
-      if (rows is! Map) continue;
+      if (rows is! Map) {
+        continue;
+      }
       if (network.key is! String || (network.key as String).isEmpty ||
           (network.key as String).length > 256) continue;
       final parsed = <String, List<double>>{};
@@ -28,7 +32,9 @@ class FeatureStats {
         // Counts and timestamps are persisted model inputs. Reject malformed or
         // hostile values rather than allowing NaN/negative evidence into ranking.
         if (numbers[0] < 0 || numbers[1] < 0 || numbers[2] < 0 ||
-            numbers[0] > 100000 || numbers[1] > 100000) continue;
+            numbers[0] > 100000 || numbers[1] > 100000) {
+          continue;
+        }
         // Upgrade legacy plaintext feature keys in-place. Keep the feature
         // class (sni/dom/port/etc.) for weighting, but never persist its value.
         final featureKey = _storageKey(row.key as String);
@@ -52,7 +58,7 @@ class FeatureStats {
     // Already migrated/hashed values remain stable across app restarts.
     const hex = '0123456789abcdef';
     if (value.length == 64 && value.split('').every(hex.contains)) return feature;
-    return '${kind}:${sha256.convert(utf8.encode(value))}';
+    return '$kind:${sha256.convert(utf8.encode(value))}';
   }
 
   static const maxNetworks = 8, maxFeaturesPerNetwork = 300;
