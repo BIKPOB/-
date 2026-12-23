@@ -19,8 +19,13 @@ class NetworkContext {
   /// Stable evidence scope, independent of transient connection sessions.
   /// Wi-Fi bands stay isolated; LTE/5G on the same carrier/SIM/roaming group
   /// deliberately share observations.
+  /// Unknown-band Wi-Fi must stay session-local: without frequency data we
+  /// cannot safely assume two access points share the same radio conditions.
+  String get wifiLearningScope => wifiBand == null
+      ? 'wifi|unknown|$session'
+      : 'wifi|band-$wifiBand';
   String get learningScope => type == 'wifi'
-      ? 'wifi|band-${wifiBand ?? 'unknown'}'
+      ? wifiLearningScope
       : type == 'mobile' ? mobileLearningScope
       : type == 'ethernet' ? 'ethernet'
       : 'other|${historyKey ?? session}';
