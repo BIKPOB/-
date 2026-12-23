@@ -69,6 +69,19 @@ void main() {
       expect(reliability.estimate(server, unknownBand, now: now).exposure, 0);
     });
 
+    test('keeps unknown-band Wi-Fi evidence local to its session', () {
+      final reliability = SourceReliability();
+      final now = DateTime.utc(2026, 12, 17, 12);
+      final unknownA = NetworkContext(type: 'wifi', session: 'wifi-unknown-a');
+      final unknownB = NetworkContext(type: 'wifi', session: 'wifi-unknown-b');
+
+      reliability.observe(server, unknownA, verifiedVpn: true, now: now);
+
+      expect(reliability.estimate(server, unknownA, now: now).exposure, greaterThan(0));
+      expect(reliability.estimate(server, unknownB, now: now).exposure, 0);
+      expect(unknownA.learningScope, isNot(unknownB.learningScope));
+    });
+
     test('shares mobile evidence across LTE and 5G for the same carrier scope', () {
       final reliability = SourceReliability();
       final now = DateTime.utc(2026, 12, 17, 12);
