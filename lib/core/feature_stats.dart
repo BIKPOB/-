@@ -65,7 +65,7 @@ class FeatureStats {
     return '$kind:${sha256.convert(utf8.encode(value))}';
   }
 
-  static const maxNetworks = 8, maxFeaturesPerNetwork = 300;
+  static const maxNetworks = 32, maxFeaturesPerNetwork = 300;
   static const stableHalfLifeHours = 168.0, volatileHalfLifeHours = 12.0;
   final _networks = <String, Map<String, List<double>>>{};
   /// Properties read from the profile link. Never throws.
