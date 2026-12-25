@@ -26,7 +26,9 @@ class CatalogDownload {
   static String? githubApiMirror(String original) {
     final uri = Uri.tryParse(original);
     if (uri == null || uri.host != 'raw.githubusercontent.com' ||
-        uri.scheme != 'https' || uri.hasQuery || uri.hasFragment) return null;
+        uri.scheme != 'https' || uri.hasQuery || uri.hasFragment) {
+      return null;
+    }
     final parts = uri.pathSegments;
     if (parts.length < 4) return null;
     final owner = parts[0], repository = parts[1];
