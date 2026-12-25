@@ -28,7 +28,7 @@ class CatalogDownload {
     if (uri == null || uri.host != 'raw.githubusercontent.com' ||
         uri.scheme != 'https' || uri.hasQuery || uri.hasFragment) return null;
     final parts = uri.pathSegments;
-    if (parts.length <  4) return null;
+    if (parts.length < 4) return null;
     final owner = parts[0], repository = parts[1];
     late final String branch;
     late final List<String> file;
