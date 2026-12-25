@@ -28,7 +28,7 @@ void main() {
     expect(CatalogDownload.githubApiMirror('https://example.com/file.txt'), isNull);
   });
   test('GitHub Contents API base64 payload decodes to the original feed', () {
-    const source = 'ss://aes-256-gcm:secret@ss.example.org:443\\nvless://12345678-1234-1234-1234-123456789abc@vless.example.org:443';
+    const source = 'ss://aes-256-gcm:secret@ss.example.org:443\nvless://12345678-1234-1234-1234-123456789abc@vless.example.org:443';
     final body = jsonEncode({'encoding':'base64',
       'content':base64.encode(utf8.encode(source))});
     expect(CatalogDownload.decodeGithubContentsResponse(body), source);
