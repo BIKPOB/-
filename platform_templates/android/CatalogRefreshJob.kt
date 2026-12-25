@@ -31,7 +31,12 @@ object CatalogCache {
         "igareck RU Mobile whitelist" to "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt",
         "vair/VLESS alive" to "https://raw.githubusercontent.com/lm705/vair/main/vless_alive.txt",
         "barry-far/VLESS" to "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
-        "barry-far/Shadowsocks" to "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt"
+        "barry-far/Shadowsocks" to "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt",
+        // New feeds are appended; source ordinals above are persisted on installed devices.
+        "imnocrew · VLESS top 100" to "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top100-vless.txt",
+        "imnocrew · Shadowsocks top 200" to "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200-ss.txt",
+        "Splate · VLESS" to "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/only_vless.txt",
+        "Splate · mobile whitelist" to "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/whitelist.txt"
     )
     fun addresses(original: String): List<String> =
         if (original.startsWith("https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/"))
