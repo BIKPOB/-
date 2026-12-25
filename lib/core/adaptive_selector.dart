@@ -43,7 +43,7 @@ class AdaptiveSelector {
     return result;
   }
   AdaptiveSelector();
-  static const scopeModelLimit = 12;
+  static const scopeModelLimit = 32;
   /// A small global model is retained as a weak prior; local models learn only
   /// from outcomes observed in their durable Wi-Fi/carrier scope.
   NeuralModel model = NeuralModel();
@@ -52,7 +52,13 @@ class AdaptiveSelector {
   NeuralModel _modelFor(NetworkContext context) {
     final scope = context.sourceLearningScope;
     final existing = scopeModels[scope];
-    if (existing != null) return existing;
+    if (existing != null) {
+      // Map insertion order is the persisted LRU order. Refresh a scope when
+      // it is used so an active network is not evicted by a new network.
+      scopeModels.remove(scope);
+      scopeModels[scope] = existing;
+      return existing;
+    }
     // Do not copy shared weights into the local posterior: that would make
     // old cross-network evidence a full-strength starting point. The shared
     // model is blended separately as a small prior during scoring.
@@ -337,7 +343,7 @@ class AdaptiveSelector {
   double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
     final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
     final vector = _vector(s, network, latency, context: context);
-    final local = context == null ? null : scopeModels[context.sourceLearningScope];
+    final local = context == null ? null : _modelFor(context);
     final sharedPrior = model.predict(vector);
     final learned = local == null ? .85 * .5 + .15 * sharedPrior
         : .85 * local.predict(vector) + .15 * sharedPrior;
