@@ -30,15 +30,15 @@ class ConnectionStrategy {
       }
       if (limit != null && result.length >= limit) return result.take(limit).toList();
 
-      final protocols = <String>[
-        ...knownProtocols,
-        ...candidates
-            .where((s) => priority(s) == tier &&
-                !knownProtocols.contains(s.protocol) &&
-                !excluded.contains(profileKey(s)))
-            .map((s) => s.protocol)
-            .toSet(),
-      ];
+      // Candidate input is already AI-ranked across protocols. Preserve the
+      // best network-specific protocol order, then round-robin within each
+      // protocol so one large feed cannot monopolize the attempt budget.
+      final protocols = candidates
+          .where((s) => priority(s) == tier &&
+              !excluded.contains(profileKey(s)))
+          .map((s) => s.protocol)
+          .toSet()
+          .toList();
       final queues = <List<VpnServer>>[];
       for (final protocol in protocols) {
         final group = candidates.where((s) =>
