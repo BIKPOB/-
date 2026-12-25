@@ -155,3 +155,32 @@ barry-far VLESS/Shadowsocks. Source families are round-robined during candidate
 ordering; labels are not availability or trust claims. Android background
 refresh includes each feed and preserves the original six cache indices for
 installed users.
+
+## Дополнительные источники — аудит 25 декабря 2026
+
+В каталог добавлены четыре источника обнаружения кандидатов:
+
+- imnocrew: отдельные base64-подписки top100 VLESS и top200 Shadowsocks;
+  репозиторий указывает обновление 22.12.2026 и сортировку по скорости загрузки.
+- Splate: отдельная VLESS-подписка и мобильный whitelist-пул. Автор заявляет
+  обновление и региональные проверки примерно каждые три часа; это заявление
+  издателя, не независимая гарантия работы из сети пользователя.
+
+Splate whitelist содержит смешанные протоколы. Парсер Quiet VPN намеренно
+сохраняет только поддерживаемые VLESS и Shadowsocks, а VMess, Trojan и
+Hysteria2 не запускает и не импортирует. Все четыре потока проходят те же
+ограничения HTTPS, размера, URI-парсера, проверки публичного адреса и
+дедупликации, что и остальные источники. Источник мобильного whitelist
+добавлен как отдельная provenance-группа, а не как подтверждение работы
+на любом мобильном операторе.
+
+Список источников расширяет пул кандидатов, но не делает их доверенными.
+Статусы издателя «alive», «verified» или «быстрый» не становятся результатом
+локальной проверки Quiet VPN. Перед положительным обучением требуется
+успешная проверка полного VPN-туннеля; ICMP/TCP доступность сама по себе
+не является доказательством работы прокси.
+
+Проверенные ссылки:
+- https://github.com/imnocrew/vpn-configs
+- https://github.com/splatedk-web/vless-splate-configs-country
+
