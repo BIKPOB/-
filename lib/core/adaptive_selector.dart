@@ -343,7 +343,9 @@ class AdaptiveSelector {
   double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
     final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
     final vector = _vector(s, network, latency, context: context);
-    final local = context == null ? null : _modelFor(context);
+    final scope = context?.sourceLearningScope;
+    final local = scope == null ? null : scopeModels.remove(scope);
+    if (local != null) scopeModels[scope!] = local;
     final sharedPrior = model.predict(vector);
     final learned = local == null ? .85 * .5 + .15 * sharedPrior
         : .85 * local.predict(vector) + .15 * sharedPrior;
