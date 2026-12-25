@@ -69,7 +69,7 @@ void main() {
   });
   test('new maintained feeds are protocol-filtered and retain source provenance', () {
     const vless = 'vless://$uuid@vless.example.org:443?security=tls';
-    const shadowsocks = 'ss://aes-256-gcm:c2VjcmV0@ss.example.org:443';
+    const shadowsocks = 'ss://aes-256-gcm:secret@ss.example.org:443';
     final encodedVless = base64.encode(utf8.encode(vless));
     final encodedShadowsocks = base64.encode(utf8.encode(shadowsocks));
     final fromImnocrewVless = PublicCatalog.parse(encodedVless,
