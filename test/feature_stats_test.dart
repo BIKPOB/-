@@ -184,12 +184,12 @@ void main() {
         i.isEven, t0.add(Duration(seconds: i)));
     }
     expect((stats.toJson()['wifi'] as Map).length, lessThanOrEqualTo(FeatureStats.maxFeaturesPerNetwork));
-    for (var i = 0; i < 12; i++) {
+    for (var i = 0; i < FeatureStats.maxNetworks + 4; i++) {
       stats.record('net$i', vless('n$i', '198.51.100.1'), true, t0.add(Duration(hours: i + 1)));
     }
     final networks = stats.toJson().keys;
     expect(networks.length, lessThanOrEqualTo(FeatureStats.maxNetworks));
-    expect(networks, contains('net11'));
-    expect(networks, isNot(contains('net0')));
+    expect(networks, contains('net${FeatureStats.maxNetworks + 3}'));
+    expect(networks, contains('net0'), reason: 'The expanded retention window must preserve older network training');
   });
 }
