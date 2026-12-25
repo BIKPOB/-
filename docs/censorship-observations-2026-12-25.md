@@ -105,3 +105,28 @@ Upstream: https://github.com/XTLS/Xray-core/pull/7666
 ### Decision
 
 Keep the pinned Xray revision unchanged for now; avoid a broad upstream bump that would pull unrelated changes. Treat #7656's explicit gateway as a targeted app-level mitigation awaiting host validation. Treat #7649 as a POSIX/Android-engine investigation, not a Windows fix. Defer #7666 integration until upstream stabilizes and there is a concrete consumer in Quiet VPN.
+
+
+## AI server-selection research review — 2026-12-25
+
+This section records research implications for the local selector. The papers below are methodological evidence, not proof that a particular algorithm will improve Quiet VPN without controlled measurements.
+
+### Findings
+
+- **Non-stationarity matters.** Wu, Iyer and Wang, *Learning Contextual Bandits in a Non-stationary Environment* (SIGIR 2018), model reward distributions that change between unknown epochs and propose detecting changes rather than assuming one stable distribution: https://arxiv.org/abs/1805.09365. For Quiet VPN, an ISP route, DPI policy, mobile radio, or endpoint subnet can change while the user's broader network identity remains the same. The model should decay volatile endpoint evidence and detect change; it should not wipe durable network evidence.
+- **Naive transfer can hurt.** Deng, Kyrki and Baumann, *Transfer Learning in Latent Contextual Bandits with Covariate Shift through Causal Transportability* (PMLR 2025), explicitly demonstrate negative transfer when source-domain knowledge is transferred indiscriminately: https://proceedings.mlr.press/v275/deng25a.html. This supports the current principle: exact Wi-Fi band / network identity and mobile carrier/SIM/roaming scopes remain separate; cross-scope experience is only a weak prior, not a copied full-strength model.
+- **Privacy-preserving local learning is practical.** Lan et al., *Federated Learning for Performance Prediction in Multi-operator Environments* (ITU Journal, 2023), compare local, centralized and federated prediction and discuss the privacy/performance/communication trade-off and data heterogeneity: https://www.itu.int/en/publications/gs/pages/publications.aspx?media=electronic&parent=S-JNL-VOL4.ISSUE1-2023-A13. Quiet VPN currently keeps training local; federation is not being introduced because there is no justified server-side aggregation or consent model.
+- **Network selection should be predictive and lightweight.** Horita et al., *A Method for Predicting / Controlling Wireless Network Quality Preserving User Privacy by Federated Learning* (IEICE, 2024), reports a lightweight WLAN quality predictor with sub-second training/inference and reduced disruption in network selection: https://search.ieice.org/bin/summary.php?abst=j&category=B&id=j107-b_3_190&lang=J+&year=2024. The useful takeaway is to use compact features available before connection, not to infer throughput from adapter link rate alone.
+- **CDN/server selection has precedent as a sequential decision problem.** Zeadally et al., *QoE-Based Server Selection for Content Distribution Networks* (IEEE Transactions on Computers, 2014), formalizes server choice as a multi-armed bandit and compares against fastest/closest/round-robin heuristics: https://www.computer.org/csdl/journal/tc/2014/11/06463383/13rRUwgQpCK. This supports measuring user-visible quality rather than sorting only by ICMP/TCP latency.
+
+### Implications for Quiet VPN
+
+1. Keep three distinct labels: (a) endpoint/preflight reachability, (b) proxy HTTPS success, and (c) confirmed full-system VPN tunnel success. Only (c) is strong evidence for the VPN success model. Proxy-only results remain screening evidence, never tunnel proof.
+2. Keep the existing network-specific model architecture. Wi-Fi band and local network fingerprint remain distinct; mobile learning remains carrier/SIM/roaming scoped. Cross-network proof can help shortlist a known-good server, but must not erase a fresh failure on the current network.
+3. Treat protocol and endpoint changes as non-stationary observations. Apply time decay to volatile properties (subnet/domain/source) faster than durable network-filtering properties, and avoid permanent rejection after one timeout.
+4. Evaluate the selector with chronological holdout / forward-chaining replay, not random train/test splitting. Compare success within 15 seconds, time-to-first-confirmed-tunnel, failed attempts, and post-connect throughput/stability. Record calibration (predicted probability versus observed success) and sample counts.
+5. Avoid claiming causal improvement from ordinary usage logs: the current contextual and legacy policies are not randomized and see different candidate opportunities. A fair comparison needs controlled, bounded exploration or offline replay with explicit selection-bias caveats.
+
+### Retention audit and change
+
+The previous implementation retained at most 12 per-network neural models and 8 feature-stat scopes. That could evict useful history after a user accumulated many distinct networks. The current branch raises both bounded windows to 32. Neural scopes now refresh their insertion order when used, so the least-recently-used scope is the one evicted when the bound is exceeded. Feature-stat scopes continue to retain the most recently updated networks, with existing per-network feature limits and decay unchanged. This is a retention-window expansion, not an unlimited archive; no existing data is proactively reset or migrated away.
