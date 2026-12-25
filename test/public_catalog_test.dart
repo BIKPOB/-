@@ -60,7 +60,7 @@ void main() {
       final parsed=Uri.parse(url);
       expect(parsed.scheme,'https');
       expect(parsed.host,'raw.githubusercontent.com');
-      expect(parsed.pathSegments,contains(anyOf('main', 'master')));
+      expect(parsed.pathSegments.any((segment) => segment == 'main' || segment == 'master'), isTrue);
     }
     final sample=PublicCatalog.parse('vless://$uuid@test.example.org:443',
         sourceName:'vair/VLESS alive');
@@ -77,7 +77,7 @@ void main() {
     final fromImnocrewSs = PublicCatalog.parse(encodedShadowsocks,
       sourceName: 'imnocrew · Shadowsocks top 200');
     final fromSplate = PublicCatalog.parse(
-      '#profile-title: public feed\\n$vless\\n$shadowsocks\\nvmess://unsupported',
+      '#profile-title: public feed\n$vless\n$shadowsocks\nvmess://unsupported',
       sourceName: 'Splate · mobile whitelist');
     expect(fromImnocrewVless.servers.single.protocol, 'vless');
     expect(fromImnocrewSs.servers.single.protocol, 'shadowsocks');
