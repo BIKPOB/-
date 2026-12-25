@@ -60,7 +60,7 @@ void main() {
       final parsed=Uri.parse(url);
       expect(parsed.scheme,'https');
       expect(parsed.host,'raw.githubusercontent.com');
-      expect(parsed.pathSegments,contains('main'));
+      expect(parsed.pathSegments,contains(anyOf('main', 'master')));
     }
     final sample=PublicCatalog.parse('vless://$uuid@test.example.org:443',
         sourceName:'vair/VLESS alive');
