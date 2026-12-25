@@ -60,7 +60,7 @@ void main() {
       'vless://12345678-1234-1234-1234-123456789abc@tcp.example:443?security=tls').servers.single;
     final udp = VpnServer(id:'wg',name:'WG',country:'Test',countryCode:'US',
       host:'192.0.2.10',port:51820,transport:'udp',
-      profile:'[Interface]\\nPrivateKey = fixture',source:'test');
+      profile:'[Interface]\nPrivateKey = fixture',source:'test');
     final failures = ConnectionStrategy.tcpPreflightFailures(
       [tcp, udp], {tcp.id: const HealthResult(Reachability.unreachable)});
     expect(failures, {ConnectionStrategy.profileKey(tcp)});
@@ -101,13 +101,13 @@ void main() {
 
   test('AI-ranked protocol order is preserved while candidates remain interleaved', () {
     final proxies = PublicCatalog.parse(
-      'vless://12345678-1234-1234-1234-123456789abc@vless1.example:443?security=tls\\n'
-      'vless://12345678-1234-1234-1234-123456789abc@vless2.example:443?security=tls\\n'
-      'ss://aes-128-gcm:secret@ss1.example:443\\n'
+      'vless://12345678-1234-1234-1234-123456789abc@vless1.example:443?security=tls\n'
+      'vless://12345678-1234-1234-1234-123456789abc@vless2.example:443?security=tls\n'
+      'ss://aes-128-gcm:secret@ss1.example:443\n'
       'ss://aes-128-gcm:secret@ss2.example:443').servers;
     final wireguard = VpnServer(id:'wg',name:'WG',country:'Test',countryCode:'US',
       host:'wg.example',port:51820,transport:'udp',
-      profile:'[Interface]\\nPrivateKey = fixture',source:'NiREvil/vless');
+      profile:'[Interface]\nPrivateKey = fixture',source:'NiREvil/vless');
     final ranked = [proxies[0], wireguard, proxies[2], proxies[1], proxies[3]];
     final queue = ConnectionStrategy.tunnelQueue([], ranked,
       deep:true, priority:(_) => 0);
