@@ -21,13 +21,17 @@ class FeatureStats {
         continue;
       }
       if (network.key is! String || (network.key as String).isEmpty ||
-          (network.key as String).length > 256) continue;
+          (network.key as String).length > 256) {
+        continue;
+      }
       final parsed = <String, List<double>>{};
       for (final row in rows.entries) {
         final value = row.value;
         if (row.key is! String || (row.key as String).isEmpty ||
             (row.key as String).length > 256 || value is! List ||
-            value.length != 3 || value.any((n) => n is! num || !n.isFinite)) continue;
+            value.length != 3 || value.any((n) => n is! num || !n.isFinite)) {
+          continue;
+        }
         final numbers = [for (final n in value) (n as num).toDouble()];
         // Counts and timestamps are persisted model inputs. Reject malformed or
         // hostile values rather than allowing NaN/negative evidence into ranking.
