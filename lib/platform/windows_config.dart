@@ -15,7 +15,7 @@ class WindowsConfig {
     config['log'] = {'loglevel': 'info', 'access': 'none'};
     config['inbounds'] = [
       {'tag': 'tun', 'protocol': 'tun', 'settings': {
-        'name': adapter, 'mtu': 1280, 'gateway': ['172.29.211.1/30', if (ipv6) 'fd7a:115c:a1e0::1/126'],
+        'name': adapter, 'mtu': 1280, 'gateway': ['172.29.211.1/30', if (ipv6) '3fff::1/126'],
         'dns': ['1.1.1.1', '8.8.8.8'], 'autoSystemRoutingTable': ['0.0.0.0/0', if (ipv6) '::/0'],
         'autoOutboundsInterface': physicalInterface ?? 'auto', 'autoSystemWfpBlockLeak': ['dns', 'misconfigtun'],
       }},

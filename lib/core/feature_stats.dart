@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'models.dart';
 
 /// Per-network success/failure counts for server *properties* (SNI, port,
@@ -10,27 +12,68 @@ import 'models.dart';
 /// single machines only for hours. Local only; nothing is uploaded.
 class FeatureStats {
   FeatureStats([Object? stored]) {
-    if (stored is! Map) return;
+    if (stored is! Map) {
+      return;
+    }
     for (final network in stored.entries) {
       final rows = network.value;
-      if (rows is! Map) continue;
+      if (rows is! Map) {
+        continue;
+      }
+      if (network.key is! String || (network.key as String).isEmpty ||
+          (network.key as String).length > 256) {
+        continue;
+      }
       final parsed = <String, List<double>>{};
       for (final row in rows.entries) {
         final value = row.value;
-        if (row.key is! String || value is! List || value.length != 3 || value.any((n) => n is! num)) continue;
-        parsed[row.key as String] = [for (final n in value) (n as num).toDouble()];
+        if (row.key is! String || (row.key as String).isEmpty ||
+            (row.key as String).length > 256 || value is! List ||
+            value.length != 3 || value.any((n) => n is! num || !n.isFinite)) {
+          continue;
+        }
+        final numbers = [for (final n in value) (n as num).toDouble()];
+        // Counts and timestamps are persisted model inputs. Reject malformed or
+        // hostile values rather than allowing NaN/negative evidence into ranking.
+        if (numbers[0] < 0 || numbers[1] < 0 || numbers[2] < 0 ||
+            numbers[0] > 100000 || numbers[1] > 100000) {
+          continue;
+        }
+        // Upgrade legacy plaintext feature keys in-place. Keep the feature
+        // class (sni/dom/port/etc.) for weighting, but never persist its value.
+        final featureKey = _storageKey(row.key as String);
+        parsed[featureKey] = numbers;
       }
-      if (network.key is String && parsed.isNotEmpty) _networks[network.key as String] = parsed;
+      if (parsed.isNotEmpty) _networks[network.key as String] = parsed;
     }
+    _prune();
   }
 
-  static const maxNetworks = 8, maxFeaturesPerNetwork = 300;
+  /// Persist only a one-way fingerprint of feature values. Prefixes remain
+  /// visible for weighting/decay, while SNI, domains, IP prefixes and sources
+  /// are not recoverable from the local learning file.
+  static String _storageKey(String feature) {
+    final separator = feature.indexOf(':');
+    if (separator <= 0) {
+      return sha256.convert(utf8.encode(feature)).toString();
+    }
+    final kind = feature.substring(0, separator);
+    final value = feature.substring(separator + 1);
+    // Already migrated/hashed values remain stable across app restarts.
+    const hex = '0123456789abcdef';
+    if (value.length == 64 && value.split('').every(hex.contains)) return feature;
+    return '$kind:${sha256.convert(utf8.encode(value))}';
+  }
+
+  static const maxNetworks = 32, maxFeaturesPerNetwork = 300;
   static const stableHalfLifeHours = 168.0, volatileHalfLifeHours = 12.0;
   final _networks = <String, Map<String, List<double>>>{};
-
   /// Properties read from the profile link. Never throws.
   static List<String> featuresOf(VpnServer server) {
     final features = <String>['proto:${server.protocol}', 'port:${server.port}', 'src:${server.source}'];
+    // General transport evidence applies to WG/AWG, Shadowsocks and VLESS,
+    // not only the VLESS-specific `type` query parameter below.
+    features.add('transport:${server.transport.toLowerCase()}');
     var query = const <String, String>{};
     if (server.protocol == 'vless') {
       try { query = Uri.parse(server.profile.split('#').first).queryParameters; } catch (_) { /* Odd link: use what we have. */ }
@@ -72,6 +115,7 @@ class FeatureStats {
     if (feature.startsWith('sni:')) return 1.0;
     if (feature.startsWith('dom:') || feature.startsWith('net24:')) return .8;
     if (feature.startsWith('sec:') || feature.startsWith('net:') || feature.startsWith('port:')) return .6;
+    if (feature.startsWith('transport:')) return .6;
     if (feature.startsWith('flow:')) return .4;
     return .3; // proto, src
   }
@@ -98,13 +142,14 @@ class FeatureStats {
     if (weight <= 0) return;
     final rows = _networks.putIfAbsent(network, () => {});
     for (final feature in features) {
-      final row = rows[feature] ?? [0.0, 0.0, now.millisecondsSinceEpoch.toDouble()];
+      final key = _storageKey(feature);
+      final row = rows[key] ?? [0.0, 0.0, now.millisecondsSinceEpoch.toDouble()];
       final decay = _decay(feature, row[2], now);
       row[0] *= decay;
       row[1] *= decay;
       row[2] = now.millisecondsSinceEpoch.toDouble();
       row[success ? 0 : 1] += weight;
-      rows[feature] = row;
+      rows[key] = row;
     }
     _prune();
   }
@@ -118,7 +163,7 @@ class FeatureStats {
     var weighted = 0.0, total = 0.0;
     for (final feature in featuresOf(server)) {
       var good = 0.0, bad = 0.0;
-      final row = rows?[feature];
+      final row = rows?[_storageKey(feature)];
       if (row != null) {
         final decay = _decay(feature, row[2], now);
         good = row[0] * decay;
@@ -155,4 +200,5 @@ class FeatureStats {
     for (final network in _networks.entries)
       network.key: {for (final row in network.value.entries) row.key: row.value},
   };
+
 }

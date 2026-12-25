@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'models.dart';
+import 'connection_strategy.dart';
 import 'network_context.dart';
 
 /// A bounded, local, non-stationary Bernoulli source estimator.
@@ -15,7 +16,7 @@ class SourceReliability {
   static const halfLife = Duration(hours: 48);
   static const maxSources = 192;
   int get learnedSources => _stats.length;
-  String _key(VpnServer server, NetworkContext network) {
+  String _origin(VpnServer server) {
     var origin = server.source.trim().toLowerCase();
     for (final prefix in ['ии-подбор · ', 'публичный · ', 'резерв · ']) {
       if (origin.startsWith(prefix)) {
@@ -23,12 +24,16 @@ class SourceReliability {
         break;
       }
     }
-    final scope = network.type == 'mobile' ? network.mobileLearningScope
-        : network.type == 'wifi' ? 'wifi'
-        : network.type == 'ethernet' ? 'ethernet' : 'other';
-    return sha256.convert(utf8.encode(
-      '$origin|${server.protocol}|$scope')).toString();
+    return origin;
   }
+  String _key(VpnServer server, NetworkContext network) =>
+      sha256.convert(utf8.encode(
+        '${_origin(server)}|${server.protocol}|${network.sourceLearningScope}')).toString();
+
+  // Version-1 Wi-Fi records were pooled across all Wi-Fi networks. Keep them as
+  // a weak migration prior so existing learning is not discarded when scopes split.
+  String _legacyWifiKey(VpnServer server) =>
+      sha256.convert(utf8.encode('${_origin(server)}|${server.protocol}|wifi')).toString();
   List<double> _at(String id, DateTime now) {
     final old = _stats[id];
     if (old == null) { return [0, 0, now.millisecondsSinceEpoch.toDouble()]; }
@@ -58,13 +63,26 @@ class SourceReliability {
   ({double mean, double optimistic, double exposure}) estimate(
       VpnServer server, NetworkContext context, {DateTime? now}) {
     if (context.ambiguous) { return (mean:.5, optimistic:.5, exposure:0); }
-    final sample = _at(_key(server, context), (now ?? DateTime.now()).toUtc());
-    final observed = sample[0] + sample[1];
+    final clock = (now ?? DateTime.now()).toUtc();
+    final sample = _at(_key(server, context), clock);
+    var good = sample[0], bad = sample[1];
+    final localExposure = good + bad;
+    if (context.type == 'wifi') {
+      final legacy = _stats[_legacyWifiKey(server)];
+      if (legacy != null) {
+        final prior = _at(_legacyWifiKey(server), clock);
+        // Old pooled Wi-Fi evidence is useful as a warm start, but is not
+        // counted as local exposure and cannot suppress exploration.
+        good += prior[0] * .15;
+        bad += prior[1] * .15;
+      }
+    }
+    final observed = good + bad;
     // Beta(2,2) smoothing avoids treating one success as certainty.
-    final mean = (2 + sample[0]) / (4 + observed);
-    // Deliberately bounded optimism to keep untried sources represented.
-    final bonus = min(.12, .16 / sqrt(1 + observed));
-    return (mean:mean, optimistic:min(1.0, mean + bonus), exposure:observed);
+    final mean = (2 + good) / (4 + observed);
+    // Exploration bonus depends only on evidence from this exact scope.
+    final bonus = min(.12, .16 / sqrt(1 + localExposure));
+    return (mean:mean, optimistic:min(1.0, mean + bonus), exposure:localExposure);
   }
   Map<String, dynamic> encode() => {
     'version':1,
@@ -92,6 +110,17 @@ class SourceReliability {
 /// Contextual ranking, constrained by a fixed 15-second search budget.
 /// Old connection/validation code is unchanged; this only chooses order.
 class ContextualSearchPlanner {
+  /// Build the proxy-only queue from the already predicted order. Protocol
+  /// round-robin remains in force, but the per-protocol AI ranking is retained.
+  static List<VpnServer> proxyQueue({
+    required List<VpnServer> ranked,
+    required int Function(VpnServer) priority,
+    int limit = 48,
+  }) {
+    final proxies = ranked.where((server) => server.protocol != 'wireguard').toList();
+    return ConnectionStrategy.select(proxies, limit: limit, priority: priority);
+  }
+
   static List<VpnServer> quick({
     required List<VpnServer> baseline,
     required List<VpnServer> historical,

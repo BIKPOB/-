@@ -201,7 +201,7 @@ class _HomePageState extends State<HomePage>
         ),
         actions: [
           TextButton(
-            onPressed: vm.autoSelecting
+            onPressed: (vm.autoSelecting || vm.busy)
                 ? null
                 : () async {
                     final yes = await showDialog<bool>(
@@ -209,7 +209,7 @@ class _HomePageState extends State<HomePage>
                       builder: (d) => AlertDialog(
                         title: const Text('Сбросить обучение?'),
                         content: const Text(
-                          'Будут удалены модель и история измерений. VPN-профили сохранятся.',
+                          'Будут удалены модель, история обучения, измерения и диагностические отчёты. VPN-профили, учётные данные и настройки сохранятся.',
                         ),
                         actions: [
                           TextButton(

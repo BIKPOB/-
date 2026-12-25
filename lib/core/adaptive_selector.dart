@@ -43,7 +43,33 @@ class AdaptiveSelector {
     return result;
   }
   AdaptiveSelector();
+  static const scopeModelLimit = 32;
+  /// A small global model is retained as a weak prior; local models learn only
+  /// from outcomes observed in their durable Wi-Fi/carrier scope.
   NeuralModel model = NeuralModel();
+  final scopeModels = <String, NeuralModel>{};
+
+  NeuralModel _modelFor(NetworkContext context) {
+    final scope = context.sourceLearningScope;
+    final existing = scopeModels[scope];
+    if (existing != null) {
+      // Map insertion order is the persisted LRU order. Refresh a scope when
+      // it is used so an active network is not evicted by a new network.
+      scopeModels.remove(scope);
+      scopeModels[scope] = existing;
+      return existing;
+    }
+    // Do not copy shared weights into the local posterior: that would make
+    // old cross-network evidence a full-strength starting point. The shared
+    // model is blended separately as a small prior during scoring.
+    final created = NeuralModel();
+    scopeModels[scope] = created;
+    if (scopeModels.length > scopeModelLimit) {
+      final oldest = scopeModels.keys.firstWhere((key) => key != scope);
+      scopeModels.remove(oldest);
+    }
+    return created;
+  }
   final history = <String, List<int>>{};
   int samples = 0;
   final journal = <Map<String, dynamic>>[];
@@ -243,6 +269,39 @@ class AdaptiveSelector {
     }
     return 0;
   }
+  /// Conservative throughput forecast from recent, full-system-VPN samples on
+  /// this exact network. Proxy-only HTTPS measurements are deliberately excluded:
+  /// they are useful for screening but can overstate real TUN performance.
+  ({int median, int lowerBound, double stability, double confidence, int samples})
+      speedForecast(VpnServer server, NetworkContext context, {DateTime? now}) {
+    if (context.ambiguous) {
+      return (median:0, lowerBound:0, stability:0, confidence:0, samples:0);
+    }
+    final clock = (now ?? DateTime.now()).toUtc();
+    final id = key(server, context.environmentKey);
+    final speeds = <int>[];
+    for (final row in _profileRows(id)) {
+      if (row['profile'] != id) continue;
+      if (row['outcome'] != 'verified' && row['outcome'] != 'usable') continue;
+      final stamp = _journalStamp(row);
+      if (stamp == null) continue;
+      final age = clock.difference(stamp.toUtc());
+      if (age.isNegative || age >= const Duration(days:7)) continue;
+      final speed = (row['bytesPerSecond'] as num?)?.toInt() ?? 0;
+      if (speed > 0) speeds.add(speed);
+      if (speeds.length >= 5) break;
+    }
+    if (speeds.isEmpty) {
+      return (median:0, lowerBound:0, stability:0, confidence:0, samples:0);
+    }
+    final sorted = [...speeds]..sort();
+    final median = sorted[sorted.length ~/ 2];
+    final lowerBound = sorted[((sorted.length - 1) * .25).floor()];
+    final stability = sorted.first / max(1, sorted.last);
+    return (median:median, lowerBound:lowerBound, stability:stability,
+      confidence:min(1.0, sorted.length / 3).toDouble(), samples:sorted.length);
+  }
+
   int recentSpeed(VpnServer server, NetworkContext context, {DateTime? now}) {
     if (context.ambiguous) return 0;
     final id = key(server, context.environmentKey);
@@ -250,7 +309,8 @@ class AdaptiveSelector {
     for (final entry in _profileRows(id)) {
       final stamp = _journalStamp(entry);
       if (stamp == null || clock.isBefore(stamp) || clock.difference(stamp) >= const Duration(hours: 24)) return 0;
-      if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' && entry['outcome'] != 'proxy_verified') return 0;
+      if (entry['outcome'] == 'proxy_verified') continue;
+      if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable') return 0;
       return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);
     }
     return 0;
@@ -282,7 +342,13 @@ class AdaptiveSelector {
 
   double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
     final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
-    final learned = model.predict(_vector(s, network, latency, context: context));
+    final vector = _vector(s, network, latency, context: context);
+    final scope = context?.sourceLearningScope;
+    final local = scope == null ? null : scopeModels.remove(scope);
+    if (local != null) scopeModels[scope!] = local;
+    final sharedPrior = model.predict(vector);
+    final learned = local == null ? .85 * .5 + .15 * sharedPrior
+        : .85 * local.predict(vector) + .15 * sharedPrior;
     final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
     final historyRatio = (h[0] + 1) / (h[1] + 2);
     return .65 * learned + .25 * historyRatio + .1 * latencyTerm;
@@ -291,7 +357,12 @@ class AdaptiveSelector {
   /// A server-attributed VPN outcome trains the property model with quality in [0, 1].
   void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
     final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
-    model.train(_vector(s, network, latency, context: context), target);
+    final vector = _vector(s, network, latency, context: context);
+    if (context == null) {
+      model.train(vector, target);
+    } else {
+      _modelFor(context).train(vector, target);
+    }
     final id = key(s, context?.environmentKey ?? network);
     final h = history.putIfAbsent(id, () => [0, 0]);
     h[0] += success ? 1 : 0;
@@ -301,7 +372,8 @@ class AdaptiveSelector {
       history.remove(history.keys.firstWhere((k) => k != id));
     }
   }
-  String encode() => jsonEncode({'version': 4, 'journal': journal, 'model': model.toJson(),
+  String encode() => jsonEncode({'version': 5, 'journal': journal, 'model': model.toJson(),
+    'scopeModels': {for (final entry in scopeModels.entries) entry.key: entry.value.toJson()},
     'history': history, 'samples': samples, 'proven': proven,
     'sourceReliability': sourceReliability.encode()});
 
@@ -313,9 +385,9 @@ class AdaptiveSelector {
     try {
       final j = jsonDecode(raw) as Map;
       final version = j['version'];
-      if (version != 2 && version != 3 && version != 4) return selector;
+      if (version != 2 && version != 3 && version != 4 && version != 5) return selector;
       NeuralModel? restored;
-      if (version == 4) {
+      if (version == 4 || version == 5) {
         // A damaged model must not erase independently validated connection
         // evidence. Fall back to a cold model and keep the journal/proofs.
         restored = NeuralModel.fromJson(j['model']);
@@ -369,11 +441,22 @@ class AdaptiveSelector {
       }
       selector.sourceReliability = SourceReliability.decode(j['sourceReliability']);
       selector.model = restored ?? NeuralModel();
+      final scoped = j['scopeModels'];
+      if (version == 5 && scoped is Map && scoped.length <= scopeModelLimit) {
+        for (final entry in scoped.entries) {
+          if (entry.key is! String || (entry.key as String).isEmpty ||
+              (entry.key as String).length > 256) {
+            continue;
+          }
+          final local = NeuralModel.fromJson(entry.value);
+          if (local != null) selector.scopeModels[entry.key as String] = local;
+        }
+      }
       selector.history.addAll(parsed);
       // Samples describe the restored weights, not the retained journal.
       // Do not claim training progress when the serialized model was rejected.
       final sampleCount = j['samples'];
-      selector.samples = version == 4 && restored != null &&
+      selector.samples = (version == 4 || version == 5) && restored != null &&
           sampleCount is int && sampleCount >= 0 ? sampleCount : 0;
     } catch (_) {
       return AdaptiveSelector();

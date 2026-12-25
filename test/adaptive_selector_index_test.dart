@@ -113,8 +113,10 @@ int speedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) {
     final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
     if (stamp == null || clock.isBefore(stamp) ||
         clock.difference(stamp) >= const Duration(hours: 24)) { return 0; }
-    if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' &&
-        entry['outcome'] != 'proxy_verified') {
+    // Proxy-only HTTPS can screen a candidate, but it is not a full-tunnel
+    // throughput measurement. Continue to the latest usable VPN sample instead.
+    if (entry['outcome'] == 'proxy_verified') continue;
+    if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable') {
       return 0;
     }
     return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);

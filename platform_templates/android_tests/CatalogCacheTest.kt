@@ -40,6 +40,16 @@ class CatalogCacheTest {
         assertTrue(CatalogCache.sources.containsKey("vair/VLESS alive"))
         assertTrue(CatalogCache.sources.containsKey("barry-far/VLESS"))
         assertTrue(CatalogCache.sources.containsKey("barry-far/Shadowsocks"))
+        assertTrue(CatalogCache.sources.containsKey("imnocrew · VLESS top 100"))
+        assertTrue(CatalogCache.sources.containsKey("imnocrew · Shadowsocks top 200"))
+        assertTrue(CatalogCache.sources.containsKey("Splate · VLESS"))
+        assertTrue(CatalogCache.sources.containsKey("Splate · mobile whitelist"))
+        // Dart's additionalSources and Android's persistent cache map must agree.
+        assertEquals(
+            CatalogCache.sources.keys.toList().takeLast(4),
+            listOf("imnocrew · VLESS top 100", "imnocrew · Shadowsocks top 200",
+                "Splate · VLESS", "Splate · mobile whitelist")
+        )
     }
     @Test fun candidateDoesNotOverwriteValidatedSnapshot() {
         val context: Context = RuntimeEnvironment.getApplication()

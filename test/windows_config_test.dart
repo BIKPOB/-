@@ -13,6 +13,15 @@ void main() {
     expect(settings['gateway'],['172.29.211.1/30']);
     expect(settings['autoSystemWfpBlockLeak'],contains('misconfigtun'));
   });
+  test('Windows IPv6 TUN gateway keeps global-scope RFC 6724 preference', () {
+    final enabled = WindowsConfig.xray(
+      'vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls',
+      '203.0.113.1');
+    final settings = enabled['inbounds'][0]['settings'] as Map;
+    expect(settings['gateway'], ['172.29.211.1/30', '3fff::1/126']);
+    expect(settings['autoSystemRoutingTable'], ['0.0.0.0/0', '::/0']);
+    expect(settings['gateway'].toString(), isNot(contains('fd7a:')));
+  });
   test('unprotected public VLESS is rejected before starting Windows TUN', () {
     expect(() => WindowsConfig.xray(
       'vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=none',
