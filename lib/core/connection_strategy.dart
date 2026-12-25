@@ -19,7 +19,6 @@ class ConnectionStrategy {
       Set<String> excluded = const {}, int? limit}) {
     final seen = <String>{};
     final result = <VpnServer>[];
-    const knownProtocols = ['wireguard', 'shadowsocks', 'vless'];
     for (final tier in [1, 0, -1]) {
       // A proxy-verified candidate is the best immediate TUN test, regardless
       // of protocol. Keep it ahead of exploration within the same evidence tier.
