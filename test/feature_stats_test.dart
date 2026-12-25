@@ -190,6 +190,7 @@ void main() {
     final networks = stats.toJson().keys;
     expect(networks.length, lessThanOrEqualTo(FeatureStats.maxNetworks));
     expect(networks, contains('net${FeatureStats.maxNetworks + 3}'));
-    expect(networks, contains('net0'), reason: 'The expanded retention window must preserve older network training');
+    expect(networks, contains('net4'));
+    expect(networks, isNot(contains('net0')), reason: 'Only the oldest scope should leave the bounded recent window');
   });
 }
