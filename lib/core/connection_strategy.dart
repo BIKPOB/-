@@ -1,7 +1,8 @@
 import 'models.dart';
 
-/// Search protocol groups in the historical order. Proxy health is not tunnel
-/// proof, so it must not push Shadowsocks/VLESS ahead of WireGuard.
+/// Preserve AI-ranked protocol order within each evidence tier. Proxy health is
+/// weaker than tunnel proof: it may promote an individually screened finalist
+/// for immediate tunnel validation, but does not validate the VPN connection.
 class ConnectionStrategy {
   static const quickTunnelLimit = 16;
   static const deepTunnelLimit = 32;
