@@ -76,3 +76,32 @@ This is not a hard-coded Russia protocol preference. It is an adaptive ordering 
 - There is evidence of intermittent GitHub CDN path problems in at least one Russian residential network.
 - Shadowsocks has enough adverse evidence to stop treating it as a dependable default fallback, but not enough to remove it globally.
 - Real availability must be measured from the user's operator and region with direct controls, full tunnel verification and a clean separation between server failure and local network restriction.
+
+
+## Xray upstream issue triage — 2026-12-25
+
+The three requested upstream items were checked against the exact Windows Xray revision pinned by this repository (`c77a4d0e4932a53f3eeafafdfef877b56fd660ad`, 2026-10-12). They affect different layers and should not be treated as one Xray upgrade.
+
+### #7649 — fatal readv errors
+
+Upstream PR #7649 was merged as `8822721443495f2e03a5eb468924d522b87d6b7d` on 2026-12-16. It changes `ReadVReader` so only `EAGAIN` / `EINTR` are treated as retry/wait conditions; other POSIX `readv` errors are returned, allowing a reset connection to terminate promptly instead of waiting for the idle timeout. The Windows implementation in that PR changes the interface signature only and still maps every `WSARecv` error to the wait sentinel. Therefore this PR is not a Windows TCP-reset fix by itself. The pinned Windows Xray source predates the merge. The Android engine is separately pinned through `flutter_v2ray_client`, so changing the Windows pin would not update Android. Do not claim #7649 fixes Windows reset handling; test the POSIX patch on Android's actual engine separately before considering a dependency update.
+
+Upstream: https://github.com/XTLS/Xray-core/pull/7649
+
+### #7656 — Windows IPv6 / RFC 6724
+
+The PR was closed without merge. It documents a real dual-stack Windows issue: a link-local-only TUN address or ULA-only gateway can cause Windows RFC 6724 source-address selection to prefer IPv4 when `::/0` is routed through TUN. Its upstream implementation adds `3fff::1/126` as a fallback global-scope address and handles ULA-only gateways by mirroring the active `::/0` prefix-policy label/precedence via temporary host policies, with cleanup on close.
+
+Quiet VPN currently supplies `3fff::1/126` explicitly in its Windows Xray TUN config when IPv6 is enabled. This covers the no-IPv6-gateway case in the app's config, but it does not port the upstream registry/DisabledComponents handling or temporary prefix-policy lifecycle. Do not call this fully validated: the pinned Xray code and actual Windows host still need dual-stack tests, IPv6-disabled tests, and checks that IPv4-preferred user policy remains intact.
+
+Upstream: https://github.com/XTLS/Xray-core/pull/7656
+
+### #7666 — Burst Observatory telemetry
+
+As of this check, PR #7666 remains open. It fixes zero probe timestamps and missing `alive` / `delay` fields when every sample in a non-empty burst window fails. It records last-attempt time separately from last-success time and does not change balancer selection or the protobuf schema. Quiet VPN currently ranks candidates using its own network-scoped measurements and does not configure Xray `burstObservatory`. Porting the PR alone would add unused telemetry and must not be presented as AI server selection. Revisit after upstream merge only if we explicitly wire those metrics into diagnostics, with stale-window and all-failed tests; keep the app's authenticated HTTPS/full-tunnel evidence as the training truth.
+
+Upstream: https://github.com/XTLS/Xray-core/pull/7666
+
+### Decision
+
+Keep the pinned Xray revision unchanged for now; avoid a broad upstream bump that would pull unrelated changes. Treat #7656's explicit gateway as a targeted app-level mitigation awaiting host validation. Treat #7649 as a POSIX/Android-engine investigation, not a Windows fix. Defer #7666 integration until upstream stabilizes and there is a concrete consumer in Quiet VPN.
