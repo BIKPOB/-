@@ -99,6 +99,27 @@ void main() {
     expect(queue.map((s) => s.protocol), ['vless','wireguard','shadowsocks']);
   });
 
+  test('AI-ranked protocol order is preserved while candidates remain interleaved', () {
+    final proxies = PublicCatalog.parse(
+      'vless://12345678-1234-1234-1234-123456789abc@vless1.example:443?security=tls\\n'
+      'vless://12345678-1234-1234-1234-123456789abc@vless2.example:443?security=tls\\n'
+      'ss://aes-128-gcm:secret@ss1.example:443\\n'
+      'ss://aes-128-gcm:secret@ss2.example:443').servers;
+    final wireguard = VpnServer(id:'wg',name:'WG',country:'Test',countryCode:'US',
+      host:'wg.example',port:51820,transport:'udp',
+      profile:'[Interface]\\nPrivateKey = fixture',source:'NiREvil/vless');
+    final ranked = [proxies[0], wireguard, proxies[2], proxies[1], proxies[3]];
+    final queue = ConnectionStrategy.tunnelQueue([], ranked,
+      deep:true, priority:(_) => 0);
+    expect(queue.map((s) => s.protocol),
+      ['vless', 'wireguard', 'shadowsocks', 'vless', 'shadowsocks']);
+
+    final ssFirst = ConnectionStrategy.tunnelQueue([], [proxies[2], proxies[0], wireguard],
+      deep:true, priority:(_) => 0);
+    expect(ssFirst.take(3).map((s) => s.protocol),
+      ['shadowsocks', 'vless', 'wireguard']);
+  });
+
   test('local Windows TUN and Xray runtime failures are not server failures', () {
     expect(XrayFailure.isLocalRuntimeFailure('Не удалось запустить TUN-интерфейс'), isTrue);
     expect(XrayFailure.isLocalRuntimeFailure('Windows Filtering Platform: access denied'), isTrue);
