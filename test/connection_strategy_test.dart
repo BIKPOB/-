@@ -120,6 +120,23 @@ void main() {
       ['shadowsocks', 'vless', 'wireguard']);
   });
 
+  test('endpoint diversity tries distinct VLESS hosts before alternate profiles', () {
+    final pool = PublicCatalog.parse(
+      'vless://12345678-1234-1234-1234-123456789abc@shared.example:443?security=tls&sni=one.example\n'
+      'vless://22345678-1234-1234-1234-123456789abc@shared.example:443?security=tls&sni=two.example\n'
+      'vless://32345678-1234-1234-1234-123456789abc@unique1.example:443?security=tls\n'
+      'vless://42345678-1234-1234-1234-123456789abc@shared.example:443?security=reality&sni=three.example\n'
+      'vless://52345678-1234-1234-1234-123456789abc@unique2.example:443?security=tls').servers;
+    final queue = ConnectionStrategy.tunnelQueue([], pool,
+      deep: true, priority: (_) => 0);
+
+    expect(queue.take(3).map((s) => s.host),
+      ['shared.example', 'unique1.example', 'unique2.example']);
+    expect(queue.length, 5);
+    expect(queue.map(ConnectionStrategy.profileKey).toSet().length, 5);
+    expect(queue.skip(3).every((s) => s.host == 'shared.example'), isTrue);
+  });
+
   test('local Windows TUN and Xray runtime failures are not server failures', () {
     expect(XrayFailure.isLocalRuntimeFailure('Не удалось запустить TUN-интерфейс'), isTrue);
     expect(XrayFailure.isLocalRuntimeFailure('Windows Filtering Platform: access denied'), isTrue);
