@@ -4,13 +4,14 @@ import 'package:quiet_vpn/platform/windows_config.dart';
 import 'package:quiet_vpn/platform/windows_probe.dart';
 
 void main() {
-  test('Windows TUN disables source-only full-cone UDP flow reuse', () {
-    final inherited = <String, String>{'PATH': 'inherited-path', 'KEEP_ME': 'yes'};
-    final environment = WindowsConfig.tunEnvironment(inherited);
-    expect(environment['XRAY_CONE_DISABLED'], 'true');
-    expect(environment['PATH'], 'inherited-path');
-    expect(environment['KEEP_ME'], 'yes');
-    expect(inherited.containsKey('XRAY_CONE_DISABLED'), isFalse);
+  test('Windows site bypass applies only to TCP, keeping UDP on the proxy route', () {
+    final config = WindowsConfig.xray(
+      'vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls',
+      '203.0.113.1', bypassSites: ['example.ru', '192.0.2.25']);
+    final rules = config['routing']['rules'] as List;
+    final bypassRules = rules.where((rule) => rule['outboundTag'] == 'direct-sites').toList();
+    expect(bypassRules, hasLength(2));
+    expect(bypassRules.every((rule) => rule['network'] == 'tcp'), isTrue);
   });
 
   test('selected physical network and disabled IPv6 retain leak protection', () {
