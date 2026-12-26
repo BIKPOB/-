@@ -39,6 +39,13 @@ jobs:
           repository: XTLS/Xray-core
           ref: c77a4d0e4932a53f3eeafafdfef877b56fd660ad
           path: xray-source
+      - name: Apply targeted Windows Xray readv error fix
+        working-directory: xray-source
+        run: |
+          git apply --check ../tools/windows/patches/xray-windows-readv-errors.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply ../tools/windows/patches/xray-windows-readv-errors.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/setup-go@v5
         with:
           go-version-file: xray-source/go.mod
