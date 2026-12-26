@@ -125,7 +125,7 @@ void main() {
       'vless://12345678-1234-1234-1234-123456789abc@shared.example:443?security=tls&sni=one.example\n'
       'vless://22345678-1234-1234-1234-123456789abc@shared.example:443?security=tls&sni=two.example\n'
       'vless://32345678-1234-1234-1234-123456789abc@unique1.example:443?security=tls\n'
-      'vless://42345678-1234-1234-1234-123456789abc@shared.example:443?security=reality&sni=three.example\n'
+      'vless://42345678-1234-1234-1234-123456789abc@shared.example:443?security=tls&sni=three.example\n'
       'vless://52345678-1234-1234-1234-123456789abc@unique2.example:443?security=tls').servers;
     final queue = ConnectionStrategy.tunnelQueue([], pool,
       deep: true, priority: (_) => 0);
