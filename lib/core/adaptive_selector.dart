@@ -340,6 +340,13 @@ class AdaptiveSelector {
     return x;
   }
 
+  /// Confidence of the local network model, independent of global sample count.
+  /// Five distinct outcome observations saturate local-model trust.
+  double scopeModelConfidence(NetworkContext context) {
+    final local = scopeModels[context.sourceLearningScope];
+    return local == null ? 0.0 : min(1.0, local.trainingSamples / 5).toDouble();
+  }
+
   double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
     final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
     final vector = _vector(s, network, latency, context: context);
@@ -347,8 +354,12 @@ class AdaptiveSelector {
     final local = scope == null ? null : scopeModels.remove(scope);
     if (local != null) scopeModels[scope!] = local;
     final sharedPrior = model.predict(vector);
-    final learned = local == null ? .85 * .5 + .15 * sharedPrior
-        : .85 * local.predict(vector) + .15 * sharedPrior;
+    // Do not let one result on a newly encountered Wi-Fi/carrier scope make
+    // its local neural model dominate ranking. Retain the old weights, but
+    // ramp their influence from neutral to 85% over five local observations.
+    final localWeight = local == null ? 0.0 : .85 * min(1.0, local.trainingSamples / 5);
+    final learned = (.85 - localWeight) * .5 +
+        localWeight * (local?.predict(vector) ?? .5) + .15 * sharedPrior;
     final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
     final historyRatio = (h[0] + 1) / (h[1] + 2);
     return .65 * learned + .25 * historyRatio + .1 * latencyTerm;
