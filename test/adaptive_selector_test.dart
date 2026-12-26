@@ -158,6 +158,20 @@ void main() {
     model.journal.last['time'] = now.toIso8601String();
     expect(model.recentSpeed(server, wifi, now: now), 0);
   });
+  test('new network scopes ramp neural influence with local evidence', () {
+    final selector = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi', session: 'home', historyKey: 'home-net', wifiMhz: 5180);
+    expect(selector.scopeModelConfidence(wifi), 0);
+    selector.observe(server, 'wifi', 50, success: true, context: wifi, reward: .9);
+    expect(selector.scopeModelConfidence(wifi), closeTo(.2, 1e-12));
+    for (var i = 0; i < 4; i++) {
+      selector.observe(server, 'wifi', 50, success: true, context: wifi, reward: .9);
+    }
+    expect(selector.scopeModelConfidence(wifi), 1);
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.scopeModelConfidence(wifi), 1);
+  });
+
   test('quality reward ranks measured fast outcomes over measured slow outcomes', () {
     final fast = AdaptiveSelector(), slow = AdaptiveSelector();
     for (var i = 0; i < 30; i++) {
