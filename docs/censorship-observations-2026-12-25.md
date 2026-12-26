@@ -142,3 +142,12 @@ Endpoint grouping of the APK proxy catalog:
 - WireGuard: 118 URI entries, 117 unique host:port endpoints; one endpoint is represented twice. Two additional non-URI lines are ignored by this count.
 
 These are profile/endpoint diversity measurements, not live-server health measurements. Same-endpoint VLESS profiles may legitimately differ in UUID, SNI, REALITY key/short ID, or transport and must not be deleted. However, testing many of them consecutively can waste the quick-attempt budget on one host. The queue now orders the first profile for each distinct protocol+host+port ahead of alternate profiles for already represented endpoints, while retaining every distinct profile as a fallback. Protocol and evidence-tier ordering remain intact. A regression test covers same-endpoint VLESS variants and verifies that unique endpoints are attempted first.
+
+
+## AI confidence audit — 2026-12-27
+
+A code-path review found that the previous neural confidence gate used the selector's **global** sample count (three outcomes) to decide whether to use the neural score, while a newly created Wi-Fi/carrier-scope model immediately received 85% of the neural component once it existed. That allowed a model trained on one outcome in a new network scope to influence ranking almost as strongly as a mature local model. This is inconsistent with the research principle of avoiding negative transfer and calibrating confidence under context shift.
+
+The branch now stores the number of independent outcome observations inside each compact neural model (optimizer steps are not counted as separate samples). Local-model influence ramps from neutral to its 85% maximum over five observations in that exact source-learning scope; the shared model remains a 15% prior. Existing model weights are retained. For legacy serialized models without a sample counter, the decoder assigns one conservative observation rather than discarding weights or assuming maturity. The counter is persisted with the model and covered by round-trip and legacy-migration tests.
+
+The five-observation ramp is an initial conservative engineering threshold, **not** a learned or paper-proven optimum. It must be evaluated using chronological replay and calibration plots (predicted success probability vs observed full-tunnel success) before tuning. We still need a held-out test set from real Android/Windows outcomes; CI proves code consistency, not predictive lift.
