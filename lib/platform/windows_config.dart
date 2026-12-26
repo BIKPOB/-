@@ -4,6 +4,13 @@ import '../core/site_bypass.dart';
 
 class WindowsConfig {
   static const adapter = 'QuietVPN-Xray';
+
+  /// Isolates UDP flows by destination for the Windows system-TUN process.
+  /// Keep this scoped to the TUN process; SOCKS candidate probes do not need it.
+  static Map<String, String> tunEnvironment(Map<String, String> inherited) => {
+    ...inherited,
+    'XRAY_CONE_DISABLED': 'true',
+  };
   static Map<String, dynamic> xray(String profile, String endpoint, {List<String> bypassSites = const [], String? physicalInterface, bool ipv6 = true}) {
     final parsed = ProxyProfile.parse(profile);
     if (parsed.protocol == 'vless' &&
