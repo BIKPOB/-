@@ -33,9 +33,9 @@ class WindowsConfig {
       // DNS stays on the protected resolver; exceptions affect destination traffic.
       // Existing DNS rules precede these rules. Unmatched traffic stays on proxy.
       (config['routing']['rules'] as List).addAll([
-        if (domains.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'],
+        if (domains.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'], 'network': 'tcp',
           'domain': domains, 'outboundTag': 'direct-sites'},
-        if (ips.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'],
+        if (ips.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'], 'network': 'tcp',
           'ip': ips, 'outboundTag': 'direct-sites'},
       ]);
     }
