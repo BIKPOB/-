@@ -18,6 +18,9 @@ class NeuralModel {
   final List<double> _biasSquares = List.filled(hiddenUnits, 0);
   double _outputBias = 0;
   double _outputBiasSquares = 0;
+  /// Number of independent outcome observations used to train this model.
+  /// `steps` are optimizer iterations for one observation, not extra samples.
+  int trainingSamples = 0;
 
   static int index(String token) {
     var hash = 0x811C9DC5;
@@ -110,9 +113,11 @@ class NeuralModel {
         }
       }
     }
+    if (steps > 0) trainingSamples++;
   }
 
   Map<String, dynamic> toJson() => {
+    'trainingSamples': trainingSamples,
     'hidden': [
       for (var unit = 0; unit < hiddenUnits; unit++)
         {
@@ -142,6 +147,10 @@ class NeuralModel {
         outputBias is! List || outputBias.length != 2) { return null; }
 
     final model = NeuralModel();
+    final storedSamples = json['trainingSamples'];
+    if (storedSamples != null && (storedSamples is! int || storedSamples < 0 || storedSamples > 1000000000)) {
+      return null;
+    }
     for (var unit = 0; unit < hiddenUnits; unit++) {
       final rows = hidden[unit];
       if (rows is! Map || rows.length > buckets - 1) { return null; }
@@ -169,6 +178,9 @@ class NeuralModel {
         outputBias[1] < 0) { return null; }
     model._outputBias = (outputBias[0] as num).toDouble();
     model._outputBiasSquares = (outputBias[1] as num).toDouble();
+    // Older persisted models have no count. Keep their weights, but give them
+    // one conservative unit of confidence instead of treating them as mature.
+    model.trainingSamples = storedSamples as int? ?? (model.size > 0 ? 1 : 0);
     return model;
   }
 }
