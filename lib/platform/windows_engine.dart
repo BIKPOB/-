@@ -478,8 +478,15 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
           physicalInterface: network['physicalInterface'] as String, ipv6: network['ipv6'] == true);
         await _validateConfig(config);
         if (token != _epoch) return;
+        // The pinned Xray TUN inbound keys full-cone UDP flows by source
+        // endpoint. Disable cone mode for this Windows TUN process so a
+        // reused UDP source port cannot inherit a previous destination's
+        // outbound route (DNS/QUIC leakage). Candidate SOCKS processes are
+        // intentionally unaffected.
         final p = await Process.start(_file('xray.exe'), ['run', '-config', 'stdin:'],
-          workingDirectory: '$_root\\engines', runInShell: false);
+          workingDirectory: '$_root\\engines',
+          environment: WindowsConfig.tunEnvironment(Platform.environment),
+          runInShell: false);
         if (token != _epoch) { p.kill(); await p.exitCode; return; }
         _xray = p;
         final log = _log;
