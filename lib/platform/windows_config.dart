@@ -4,13 +4,6 @@ import '../core/site_bypass.dart';
 
 class WindowsConfig {
   static const adapter = 'QuietVPN-Xray';
-
-  /// Isolates UDP flows by destination for the Windows system-TUN process.
-  /// Keep this scoped to the TUN process; SOCKS candidate probes do not need it.
-  static Map<String, String> tunEnvironment(Map<String, String> inherited) => {
-    ...inherited,
-    'XRAY_CONE_DISABLED': 'true',
-  };
   static Map<String, dynamic> xray(String profile, String endpoint, {List<String> bypassSites = const [], String? physicalInterface, bool ipv6 = true}) {
     final parsed = ProxyProfile.parse(profile);
     if (parsed.protocol == 'vless' &&
@@ -40,9 +33,9 @@ class WindowsConfig {
       // DNS stays on the protected resolver; exceptions affect destination traffic.
       // Existing DNS rules precede these rules. Unmatched traffic stays on proxy.
       (config['routing']['rules'] as List).addAll([
-        if (domains.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'],
+        if (domains.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'], 'network': 'tcp',
           'domain': domains, 'outboundTag': 'direct-sites'},
-        if (ips.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'],
+        if (ips.isNotEmpty) {'type': 'field', 'inboundTag': ['tun'], 'network': 'tcp',
           'ip': ips, 'outboundTag': 'direct-sites'},
       ]);
     }
