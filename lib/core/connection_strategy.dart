@@ -11,6 +11,26 @@ class ConnectionStrategy {
       ? server.profile.trim()
       : server.profile.split('#').first;
 
+  /// Spread attempts across distinct server endpoints before trying alternate
+  /// profiles on an endpoint already represented in this queue. Config variants
+  /// are retained as fallbacks; this only changes their attempt order.
+  static String endpointKey(VpnServer server) =>
+      '${server.protocol}|${server.host.trim().toLowerCase()}|${server.port}';
+
+  static List<VpnServer> _spreadEndpoints(Iterable<VpnServer> servers) {
+    final seenEndpoints = <String>{};
+    final firstAtEndpoint = <VpnServer>[];
+    final alternateProfiles = <VpnServer>[];
+    for (final server in servers) {
+      if (seenEndpoints.add(endpointKey(server))) {
+        firstAtEndpoint.add(server);
+      } else {
+        alternateProfiles.add(server);
+      }
+    }
+    return [...firstAtEndpoint, ...alternateProfiles];
+  }
+
   /// Preserve evidence tiers while round-robin interleaving protocols. A single
   /// protocol must not consume the whole attempt budget when another protocol
   /// may be the only one that works on the current network.
@@ -23,9 +43,9 @@ class ConnectionStrategy {
     for (final tier in [1, 0, -1]) {
       // A proxy-verified candidate is the best immediate TUN test, regardless
       // of protocol. Keep it ahead of exploration within the same evidence tier.
-      for (final server in candidates.where((s) =>
+      for (final server in _spreadEndpoints(candidates.where((s) =>
           priority(s) == tier && preferred.contains(profileKey(s)) &&
-          !excluded.contains(profileKey(s)))) {
+          !excluded.contains(profileKey(s))))) {
         if (seen.add(profileKey(server))) result.add(server);
       }
       if (limit != null && result.length >= limit) return result.take(limit).toList();
@@ -45,12 +65,12 @@ class ConnectionStrategy {
             priority(s) == tier && s.protocol == protocol &&
             !excluded.contains(profileKey(s))).toList();
         final orderedGroup = <VpnServer>[
-          ...group.where((s) =>
+          ..._spreadEndpoints(group.where((s) =>
               !preferred.contains(profileKey(s)) &&
-              !screened.contains(profileKey(s))),
-          ...group.where((s) =>
+              !screened.contains(profileKey(s)))),
+          ..._spreadEndpoints(group.where((s) =>
               !preferred.contains(profileKey(s)) &&
-              screened.contains(profileKey(s))),
+              screened.contains(profileKey(s)))),
         ];
         final uniqueGroup = <VpnServer>[];
         for (final server in orderedGroup) {
