@@ -26,6 +26,16 @@ void main() {
     expect(bad.predict(features), lessThan(.35));
   });
 
+  test('training sample count tracks observations, not optimizer steps', () {
+    final model = NeuralModel();
+    final features = {NeuralModel.index('proto:vless'): 1.0};
+    model.train(features, .9, steps: 3);
+    model.train(features, .1, steps: 1);
+    expect(model.trainingSamples, 2);
+    final restored = NeuralModel.fromJson(model.toJson())!;
+    expect(restored.trainingSamples, 2);
+  });
+
   test('weights round-trip without storing feature text', () {
     final model = NeuralModel();
     final features = {NeuralModel.index('private-sni.example'): 1.0};
