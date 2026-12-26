@@ -130,3 +130,15 @@ This section records research implications for the local selector. The papers be
 ### Retention audit and change
 
 The previous implementation retained at most 12 per-network neural models and 8 feature-stat scopes. That could evict useful history after a user accumulated many distinct networks. The current branch raises both bounded windows to 32. Neural scopes now refresh their insertion order when used, so the least-recently-used scope is the one evicted when the bound is exceeded. Feature-stat scopes continue to retain the most recently updated networks, with existing per-network feature limits and decay unchanged. This is a retention-window expansion, not an unlimited archive; no existing data is proactively reset or migrated away.
+
+
+## Endpoint diversity audit — 2026-12-26
+
+The user-provided Android APK named `quiet-vpn-0.7.9.apk` was inspected locally. Its manifest identifies package `app.quietvpn.quiet_vpn`, versionName `0.7.9`, versionCode `25`. The bundled catalog contains 1,038 proxy rows (919 VLESS, 119 Shadowsocks) and 120 WireGuard rows (118 valid `wireguard://` entries plus 2 non-URI lines). The current branch's bundled catalog files have the same byte lengths and line/protocol counts as the APK assets; this establishes matching catalog size/counts, not necessarily byte-for-byte identity.
+
+Endpoint grouping of the APK proxy catalog:
+- VLESS: 919 profiles across 246 unique host:port endpoints; 673 rows are additional profiles on an endpoint already present. The most repeated endpoint occurs 23 times.
+- Shadowsocks: 119 profiles across 119 unique host:port endpoints in this snapshot.
+- WireGuard: 118 URI entries, 117 unique host:port endpoints; one endpoint is represented twice. Two additional non-URI lines are ignored by this count.
+
+These are profile/endpoint diversity measurements, not live-server health measurements. Same-endpoint VLESS profiles may legitimately differ in UUID, SNI, REALITY key/short ID, or transport and must not be deleted. However, testing many of them consecutively can waste the quick-attempt budget on one host. The queue now orders the first profile for each distinct protocol+host+port ahead of alternate profiles for already represented endpoints, while retaining every distinct profile as a fallback. Protocol and evidence-tier ordering remain intact. A regression test covers same-endpoint VLESS variants and verifies that unique endpoints are attempted first.
