@@ -1,7 +1,7 @@
 diff --git a/common/buf/readv_reader.go b/common/buf/readv_reader.go
 --- a/common/buf/readv_reader.go
 +++ b/common/buf/readv_reader.go
-@@ -45,7 +45,8 @@ type allocStrategy struct {
+@@ -45,5 +45,6 @@ type allocStrategy struct {
  type multiReader interface {
  	Init([]*Buffer)
 -	Read(fd uintptr) int32
@@ -9,7 +9,7 @@ diff --git a/common/buf/readv_reader.go b/common/buf/readv_reader.go
 +	Read(fd uintptr) (int32, error)
  	Clear()
  }
-@@ -77,16 +78,18 @@ func (r *ReadVReader) readMulti() (MultiBuffer, error) {
+@@ -77,17 +78,16 @@ func (r *ReadVReader) readMulti() (MultiBuffer, error) {
  
  	r.mr.Init(bs)
  	var nBytes int32
@@ -36,14 +36,14 @@ diff --git a/common/buf/readv_reader.go b/common/buf/readv_reader.go
 diff --git a/common/buf/readv_posix.go b/common/buf/readv_posix.go
 --- a/common/buf/readv_posix.go
 +++ b/common/buf/readv_posix.go
-@@ -5,6 +5,7 @@ package buf
+@@ -5,5 +5,6 @@ package buf
  
  import (
 +	"os"
  	"syscall"
  	"unsafe"
  )
-@@ -25,12 +26,20 @@ func (r *posixReader) Init(bs []*Buffer) {
+@@ -25,10 +26,18 @@ func (r *posixReader) Init(bs []*Buffer) {
  	r.iovecs = iovecs
  }
  
