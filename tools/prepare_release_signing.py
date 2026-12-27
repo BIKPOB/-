@@ -25,7 +25,7 @@ result = subprocess.check_output(
     ["keytool", "-list", "-v", "-keystore", str(KEYSTORE), "-storepass", STORE_PASSWORD, "-alias", KEY_ALIAS],
     text=True, stderr=subprocess.STDOUT,
 )
-match = re.search(r"SHA256:\\s*([0-9A-F:]+)", result)
+match = re.search(r"SHA256:\s*([0-9A-F:]+)", result)
 if not match:
     raise SystemExit("Could not read release certificate fingerprint")
 actual = match.group(1).replace(":", "").lower()
