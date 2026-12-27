@@ -238,3 +238,10 @@ This addendum supersedes any earlier audit statements below where the implementa
 - The Windows scope fingerprint now includes the adapter GUID, connection-profile name (if present), sorted IPv4/IPv6 default gateways, DNS server addresses and IP prefix lengths before hashing. This keeps two routers distinguishable even if Windows does not return a connection-profile name; raw profile/gateway/DNS values are not returned to Dart or stored in the learning record.
 - The Windows `-Operation check` self-test now verifies deterministic fingerprints and that changing the gateway or DNS changes the hash.
 - This remains an unsalted local SHA-256 pseudonym, not HMAC or encryption. It is also a link fingerprint, not a perfect identity: networks with identical adapter/profile/gateway/DNS/prefix tuples can collide by design. Per-install secret-backed HMAC remains a privacy hardening task.
+
+
+### Windows secure-storage dependency audit
+
+- `pubspec.lock` pins `flutter_secure_storage_windows 3.1.2`. Its versioned changelog states that v2.0.0 moved storage from direct Windows Credential Manager entries to encrypted files; 3.1.2 is downstream of that change. See https://pub.dev/packages/flutter_secure_storage_windows/versions/3.1.2/changelog.
+- Therefore the Windows learning stores are not simply “stored in Credential Manager”. The package's current documentation describes AES-GCM file encryption with a key managed through Credential Manager, but that is current/latest documentation and must not automatically be projected onto the locked 3.1.2 implementation without inspecting that exact source and its ACL/key lifecycle.
+- Do not claim DPAPI-backed encryption or user/machine binding yet. The remaining audit is to inspect the exact 3.1.2 Windows source, determine where the encryption key is stored/protected, verify file ACLs and behavior across user accounts, and test recovery after app update/reinstall.
