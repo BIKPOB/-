@@ -20,9 +20,10 @@ with zipfile.ZipFile(apk) as archive:
     for native in ('lib/arm64-v8a/libv2jni.so', 'lib/armeabi-v7a/libv2jni.so',
                    'lib/arm64-v8a/libwg-go.so', 'lib/armeabi-v7a/libwg-go.so'):
         assert archive.getinfo(native).file_size > 100_000, f'Native engine is unexpectedly small: {native}'
-    for catalog in ('assets/flutter_assets/assets/public-proxies.txt',
-                    'assets/flutter_assets/assets/public-wireguard.txt'):
-        assert catalog in names and archive.getinfo(catalog).file_size > 1_000, f'Missing or empty offline catalog: {catalog}'
+    proxy_catalog = archive.read('assets/flutter_assets/assets/public-proxies.txt').decode('utf-8')
+    wireguard_catalog = archive.read('assets/flutter_assets/assets/public-wireguard.txt').decode('utf-8')
+    assert ('vless://' in proxy_catalog or 'ss://' in proxy_catalog), 'Offline proxy catalog has no supported VLESS/SS profiles'
+    assert 'wireguard://' in wireguard_catalog, 'Offline WireGuard catalog has no WG profiles'
 sdk = Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
 build_tools = sorted((sdk/'build-tools').iterdir(), reverse=True)
 directory = next(p for p in build_tools if (p/'apksigner').is_file() and (p/'aapt').is_file())
