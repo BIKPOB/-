@@ -224,3 +224,10 @@ This addendum supersedes any earlier audit statements below where the implementa
 - The app's cleanup script previously removed only the former `fd7a:115c:a1e0::1` address, while the app config had moved to `3fff::1`. Updated cleanup now removes both the current gateway and the legacy address, and both Windows Xray/reserve smoke fixtures use `3fff::1/126`. Cleanup still verifies that no owned TUN address or default/split route remains.
 - The Windows smoke test now snapshots VPN-adapter counters before and after a bound DNS/HTTPS/download probe and fails if neither ReceivedBytes nor SentBytes increases. This gives CI an integration check for the Xray adapter counters; it does not yet verify the UI's displayed rate or the AmneziaWG counter path.
 - Latest source changes are on branch head `053e9ec6aa3ca3be2049db1edd0ab002ebecc6ee`; Windows and Android CI are pending at the time of this addendum. Do not treat the previous successful artifacts as containing these changes.
+
+
+### Remaining Windows mobile-network scope limitation
+
+- The Windows network snapshot currently classifies WWAN from `NdisPhysicalMedium`, but does not expose a trustworthy MCC/MNC, active SIM operator, or roaming flag. `NetworkContext.mobileOperator` is therefore null on this path and `sourceLearningScope` falls back to a session-isolated unknown-mobile key.
+- Do not infer the carrier from the Windows connection-profile display name or adapter description; these are user/driver-controlled labels and could merge unrelated operators or networks.
+- Android has a separate active-data-subscription reader and uses operator/SIM/roaming metadata. Windows needs a reviewed Mobile Broadband API/WWAN source (or a user-confirmed carrier mapping) before it can share the same wider mobile learning pool. Until then, isolated unknown-mobile learning is safer than cross-carrier contamination.
