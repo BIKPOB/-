@@ -19,6 +19,24 @@ class CatalogCacheTest {
         val other = CatalogCache.sources.getValue("NiREvil/vless")
         assertEquals(listOf(other), CatalogCache.addresses(other))
     }
+    @Test fun publisherMirrorsIncludeGitHubContentsApiFallback() {
+        val igareck = CatalogCache.sources.getValue("igareck RU Mobile whitelist")
+        val igareckAddresses = CatalogCache.addresses(igareck)
+        assertEquals(3, igareckAddresses.size)
+        assertEquals(igareck.replace("raw.githubusercontent.com", "raw.githack.com"), igareckAddresses[0])
+        assertEquals(igareck, igareckAddresses[1])
+        assertEquals(
+            "https://api.github.com/repos/igareck/vpn-configs-for-russia/contents/Vless-Reality-White-Lists-Rus-Mobile.txt?ref=main",
+            igareckAddresses[2]
+        )
+        val wireguard = CatalogCache.sources.getValue("NiREvil/vless")
+        assertEquals(
+            "https://api.github.com/repos/NiREvil/vless/contents/sub/v2rayng-wg.txt?ref=main",
+            CatalogCache.addresses(wireguard).last()
+        )
+        assertEquals(listOf("https://example.com/feed.txt"),
+            CatalogCache.addresses("https://example.com/feed.txt"))
+    }
     @Test fun originalCacheOrdinalsRemainStable() {
         assertEquals(listOf(
             "Au1rxx/free-vpn-subscriptions",
