@@ -177,6 +177,20 @@ void main() {
       'not-a-hash': [200,0,0],
     }}).learnedSources, 0);
   });
+  test('oversized source store retains the newest valid LRU entries', () {
+    final now = DateTime.utc(2026, 12, 27);
+    final stats = <String, List<double>>{};
+    for (var i = 0; i < SourceReliability.maxSources + 5; i++) {
+      final id = sha256.convert(utf8.encode('source-$i|vless|wifi')).toString();
+      stats[id] = [1.0, 0.0, now.millisecondsSinceEpoch.toDouble()];
+    }
+    final restored = SourceReliability.decode({'version':1,'stats':stats});
+    expect(restored.learnedSources, SourceReliability.maxSources);
+    expect(restored.estimate(candidate('newest', 'source-${SourceReliability.maxSources + 4}'),
+      wifi, now:now).mean, greaterThan(.5));
+    expect(restored.estimate(candidate('evicted', 'source-0'),
+      wifi, now:now).mean, .5);
+  });
   test('contextual plan rechecks up to two proven profiles and retains exploration', () {
     final known1=candidate('known1','history');
     final known2=candidate('known2','history');
