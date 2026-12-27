@@ -209,3 +209,10 @@ This addendum supersedes any earlier audit statements below where the implementa
 - Windows does have a repeatable profile-level scope, but it is not the same identity design as Android's per-install salted fingerprint. The raw profile name is not returned to Dart or persisted in the learning record; however, the unsalted local hash is not a keyed pseudonym.
 - This is a confirmed cross-platform parity gap. Do not describe Wi-Fi band-specific learning as complete on Windows until the active interface's band is obtained robustly (without parsing localized display labels or persisting SSID/BSSID) and covered by tests. If the band cannot be determined, keep the scope explicitly unknown rather than guessing from link speed.
 - The Windows tunnel counter path uses `Get-NetAdapterStatistics` on the selected VPN adapter and reports cumulative `ReceivedBytes` / `SentBytes`. The Android Xray path consumes native traffic events and the WireGuard path reads native counters. The common rate calculation has unit coverage, but actual adapter/engine counter correctness still needs live upload/download verification on both platforms.
+
+
+### Follow-up implementation: Windows Wi-Fi channel metadata
+
+- Added a Windows Native WLAN API helper in `platform_templates/windows/network.ps1`. It enumerates WLAN interfaces, matches the active physical adapter GUID and queries `wlan_intf_opcode_channel_number` through `WlanQueryInterface`; the channel is converted to a center-frequency estimate and passed as `wifiMhz` in the network snapshot.
+- Added a PowerShell `-Operation check` self-test for representative 2.4 GHz and 5 GHz channel mappings, unknown channels, and native WLAN binding initialization. The Windows workflow now invokes this check before the Flutter tests.
+- This is intentionally conservative for Windows 11 / 6-GHz-capable systems: channel numbers overlap across bands, so the helper returns unknown rather than guessing. The current Windows 10 target can distinguish common 2.4/5 GHz channel ranges. A physical Windows 10 test and CI result are still required before calling this closed.
