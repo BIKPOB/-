@@ -84,14 +84,17 @@ void main() {
     expect(model.workedBefore(server, wifi, now:now), isTrue);
     model.record(server, wifi, 'unconfirmed', now:now);
     expect(model.workedBefore(server, wifi, now:now), isFalse);
-    expect(model.workedBefore(server, wifi,
+    expect(model.workedBefore(server, wifiReconnect,
       now:now.add(const Duration(minutes:11))), isTrue);
     expect(model.workedBefore(server, wifi,
       now:now.add(const Duration(days:8))), isFalse);
     final saved = model.encode();
     expect(saved, isNot(contains('secret-profile')));
     final restored = AdaptiveSelector.decode(saved);
-    expect(restored.workedBefore(server, wifiReconnect, now:now), isTrue);
+    expect(restored.workedBefore(server, wifiReconnect, now:now), isFalse,
+      reason:'A fresh failure on the same learning scope also applies after reconnect');
+    expect(restored.workedBefore(server, wifiReconnect,
+      now:now.add(const Duration(minutes:11))), isTrue);
     expect(restored.workedBefore(server, anotherWifi, now:now), isFalse);
   });
   test('learned verified VPN survives a full diagnostic journal and restart', () {
