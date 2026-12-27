@@ -369,8 +369,13 @@ class AdaptiveSelector {
   void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
     final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
     final vector = _vector(s, network, latency, context: context);
+    // Keep a deliberately weak pooled prior across network scopes. Its
+    // influence in score() is capped at 15%; each Wi-Fi band/carrier still
+    // learns its own posterior independently below. Without this update the
+    // shared prior remains at random initialization for all contextual samples.
+    model.train(vector, target, steps: 1, rate: .02);
     if (context == null) {
-      model.train(vector, target);
+      // Legacy context-free observations already contributed to the pooled prior.
     } else {
       _modelFor(context).train(vector, target);
     }
