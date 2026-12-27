@@ -222,3 +222,17 @@ Android JobScheduler обновляет эти группы примерно р�
 The Android JobScheduler now uses the same fallback order as the Dart foreground loader: publisher mirror (for igareck), raw.githubusercontent.com, then GitHub Contents API. API JSON is base64-decoded and the decoded text is still revalidated by Dart before use. Each mirror request is bounded to 6-second connect/read timeouts and a 15-second total deadline so a blocked feed cannot monopolize the periodic job. A 14-feed worst case is bounded to roughly eight minutes before scheduler overhead.
 
 GitHub Contents API may omit the inline base64 content for files larger than 1 MiB. Such a source still needs raw delivery or a publisher mirror; on failure the previous cache/bundled snapshot is retained. The API fallback is a different hostname/path, not an independent hosting provider, so it does not eliminate concentration risk in GitHub infrastructure.
+
+
+### Live feed inventory, URI/endpoint-level count
+
+The 14 live feeds were fetched and their URI lines counted (not passed through the app's Dart ProfilePolicy parser and not network-tested):
+
+| Scheme | Raw URI lines | Unique URI strings | Distinct host:port endpoints |
+|---|---:|---:|---:|
+| VLESS | 7,816 | 7,679 | 3,907 |
+| Shadowsocks | 3,475 | 3,475 | 1,667 |
+| WireGuard | 50 | 50 | 50 |
+| **Total** | **11,341** | **11,204** | **5,624** |
+
+Four Shadowsocks lines did not yield a simple host:port under the inventory parser; the app's own profile parser remains authoritative. These counts include malformed or unsupported parameter combinations that the app may reject. They must not be presented as 11,341 usable servers. The VLESS profile-to-endpoint ratio is approximately 2:1, so the endpoint-spreading queue is important: it tests different destinations before alternate profile variants at an already-seen host:port.
