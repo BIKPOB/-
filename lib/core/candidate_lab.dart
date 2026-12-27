@@ -217,8 +217,13 @@ class CandidateLab {
         entries.sort((a,b) => servers.indexOf(a.server).compareTo(servers.indexOf(b.server)));
         try {
           update('Запуск проверочных прокси: ${entries.length} кандидата');
+          final startupRemaining = budget - clock.elapsed;
+          final startupTimeout = fastFirst
+              ? (startupRemaining > Duration.zero ? startupRemaining : const Duration(milliseconds:1))
+              : const Duration(seconds:8);
           await host.startCandidates(jsonEncode(CandidateConfig.build([
-            for(final e in entries) (profile:e.server.profile,endpoint:e.endpoint,port:e.port)]))).timeout(const Duration(seconds:8));
+            for(final e in entries) (profile:e.server.profile,endpoint:e.endpoint,port:e.port)]))).timeout(startupTimeout);
+          if(!live()) { await _stop(); return; }
           // Mark only after the core accepted the candidate configuration. A
           // local Xray startup failure is not a server attempt and must not
           // consume this profile's rotation slot.
@@ -226,7 +231,17 @@ class CandidateLab {
           if(!live()) return;
         } catch(e) {
           await _stop();
-          if(e is TimeoutException) throw StateError('Проверочный Xray не ответил вовремя; запуск VPN отменён');
+          if(e is TimeoutException) {
+            // A candidate-proxy core timeout is a local screening failure,
+            // not a reason to abort the entire VPN search. Let the caller
+            // continue with the original ranked tunnel queue.
+            if(live()) {
+              for(final server in servers) {
+                record(CandidateResult(server,null,[], 'Проверочный Xray не запустился вовремя'));
+              }
+            }
+            return;
+          }
           if(servers.length>1) {
             // A native rejection can still be isolated by halving the batch.
             final middle=servers.length~/2;
