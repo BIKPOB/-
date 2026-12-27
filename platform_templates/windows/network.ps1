@@ -24,23 +24,6 @@ function Test-LocalOnlyPrefix([string]$Prefix) {
  } catch { return $false }
 }
 function Get-CombinedMetric($Route) { return ([long]$Route.RouteMetric + [long]$Route.InterfaceMetric) }
-switch ($Operation) {
- 'check' {
-  $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-  if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
-  @{admin=$true} | ConvertTo-Json -Compress
- }
- 'prepare' {
-  New-Item -ItemType Directory -Force -Path $Path | Out-Null
-  $acl=Get-Acl -LiteralPath $Path
-  $acl.SetAccessRuleProtection($true,$false)
-  foreach($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544')) {
-   $identity=[Security.Principal.SecurityIdentifier]::new($sid)
-   $rule=[Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
-   $acl.AddAccessRule($rule)
-  }
-  Set-Acl -LiteralPath $Path -AclObject $acl
- }
 function Get-WifiChannel([Guid]$InterfaceGuid) {
  try {
   if(!('QuietVpnWlanApi' -as [type])) {
@@ -68,7 +51,10 @@ function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
  if($c -ge 32 -and $c -le 177) { return 5000 + (5*$c) }
  return $null
 }
+switch ($Operation) {
  'check' {
+  $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+  if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
   # Exercise the native WLAN API binding without requiring a Wi-Fi adapter on CI.
   $null=Get-WifiChannel ([guid]::Empty)
   $same=Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24'
@@ -89,7 +75,18 @@ function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
     throw "Wrong Wi-Fi frequency for channel $($case.channel): $actual"
    }
   }
-  'Windows WLAN channel helper OK'
+  @{admin=$true;wlanHelper=$true;fingerprint=$true} | ConvertTo-Json -Compress
+ }
+ 'prepare' {
+  New-Item -ItemType Directory -Force -Path $Path | Out-Null
+  $acl=Get-Acl -LiteralPath $Path
+  $acl.SetAccessRuleProtection($true,$false)
+  foreach($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544')) {
+   $identity=[Security.Principal.SecurityIdentifier]::new($sid)
+   $rule=[Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+   $acl.AddAccessRule($rule)
+  }
+  Set-Acl -LiteralPath $Path -AclObject $acl
  }
  'network' {
   $physical=@(Get-NetAdapter -Physical | Where-Object Status -eq 'Up')
