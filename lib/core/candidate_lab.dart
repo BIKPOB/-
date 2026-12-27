@@ -203,8 +203,9 @@ class CandidateLab {
           }
           try {
             final literal = InternetAddress.tryParse(s.host);
+            final dnsTimeoutSeconds = fastFirst ? 2 : recovery ? 2 : 5;
             final endpoint = literal?.address ?? await (resolveCache?.resolve(resolveScope, s.host, host.resolveCandidate) ?? host.resolveCandidate(s.host))
-                .timeout(Duration(seconds:recovery ? 2 : 5));
+                .timeout(Duration(seconds:dnsTimeoutSeconds));
             final reservation=await ServerSocket.bind(InternetAddress.loopbackIPv4,0);
             final port=reservation.port;await reservation.close();
             if(live()) entries.add((server:s,endpoint:endpoint,port:port));
