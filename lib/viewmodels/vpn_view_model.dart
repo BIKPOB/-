@@ -2079,9 +2079,17 @@ class VpnViewModel extends ChangeNotifier {
       // lives in encrypted storage; profile keys never enter diagnostics or logs.
       try {
         final rawHealth = await store.loadProtocolHealth();
-        if (rawHealth != null && networkContext.environmentKey.isNotEmpty) {
+        if (rawHealth != null) {
           final cache = Map<String, dynamic>.from(jsonDecode(rawHealth) as Map);
-          if (cache['networkKey'] == networkContext.environmentKey &&
+          final rawNetworkKey = cache['networkKey']?.toString();
+          final storedNetworkKey = rawNetworkKey == null
+              ? null : NetworkContext.persistedKey(rawNetworkKey);
+          if (storedNetworkKey != null && storedNetworkKey != rawNetworkKey) {
+            // Migrate the previous raw environment key immediately.
+            cache['networkKey'] = storedNetworkKey;
+            await store.saveProtocolHealth(jsonEncode(cache));
+          }
+          if (storedNetworkKey == networkContext.persistedEnvironmentKey &&
               cache['entries'] is Map) {
             final entries = Map<String, dynamic>.from(cache['entries'] as Map);
             for (final entry in entries.entries) {
@@ -2174,8 +2182,8 @@ class VpnViewModel extends ChangeNotifier {
       engine is ReserveCandidateHost && activeServer?.protocol != 'wireguard' &&
       !_stopping;
   Future<void> _saveProtocolHealth() async {
-    final networkKey = networkContext.environmentKey;
-    if (networkKey.isEmpty) return;
+    final networkKey = networkContext.persistedEnvironmentKey;
+    if (networkContext.environmentKey.isEmpty) return;
     final entries = <String, dynamic>{};
     final recent = _protocolHealth.entries.where((entry) {
       final value = entry.value;
