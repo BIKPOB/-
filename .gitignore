@@ -9,3 +9,4 @@ runtime/
 *.conf
 *.key
 __pycache__/
+platform_templates/windows/QuietVpnWlanApi.dll
