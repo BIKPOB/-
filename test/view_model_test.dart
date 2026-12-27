@@ -399,11 +399,15 @@ void main() {
     final rawKey = context.environmentKey;
     final analysis = NetworkAnalysis(rawKey, DateTime.now(), 3, [12,14,13],
       true, true, const [], session:context.session);
-    final profiles = MemoryProfiles()..networkLab = jsonEncode({
-      'dpi': {rawKey: {'key':rawKey, 'time':DateTime.now().millisecondsSinceEpoch,
-        'verdict':'open', 'outcomes':{'www.google.com':'passed'}}},
-      'analyses': [analysis.toJson()],
-    });
+    final profiles = MemoryProfiles()
+      ..networkLab = jsonEncode({
+        'dpi': {rawKey: {'key':rawKey, 'time':DateTime.now().millisecondsSinceEpoch,
+          'verdict':'open', 'outcomes':{'www.google.com':'passed'}}},
+        'analyses': [analysis.toJson()],
+      })
+      ..protocolHealth = jsonEncode({
+        'networkKey':rawKey, 'savedAt':DateTime.now().toIso8601String(), 'entries':{},
+      });
     final engine = MobileLabEngine(context);
     final vm = VpnViewModel(engine, profiles, ServerMonitor(),
       baselineMonitor:IdleBaselineMonitor(),
@@ -416,6 +420,9 @@ void main() {
       expect((persisted['dpi'] as Map)[storedKey]['key'], storedKey);
       expect((persisted['analyses'] as List).single['key'], storedKey);
       expect(profiles.networkLab, isNot(contains('25002')));
+      final health = jsonDecode(profiles.protocolHealth!) as Map<String,dynamic>;
+      expect(health['networkKey'], storedKey);
+      expect(profiles.protocolHealth, isNot(contains('25002')));
       expect(vm.networkAnalysis, isNotNull,
         reason:'The existing same-network analysis should survive key migration');
     } finally {
