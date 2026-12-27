@@ -17,6 +17,12 @@ with zipfile.ZipFile(apk) as archive:
     assert 'lib/armeabi-v7a/libwg-go.so' in names, 'Missing AmneziaWG native engine for armeabi-v7a'
     assert 'lib/arm64-v8a/libflutter.so' in names
     assert 'lib/armeabi-v7a/libflutter.so' in names
+    for native in ('lib/arm64-v8a/libv2jni.so', 'lib/armeabi-v7a/libv2jni.so',
+                   'lib/arm64-v8a/libwg-go.so', 'lib/armeabi-v7a/libwg-go.so'):
+        assert archive.getinfo(native).file_size > 100_000, f'Native engine is unexpectedly small: {native}'
+    for catalog in ('assets/flutter_assets/assets/public-proxies.txt',
+                    'assets/flutter_assets/assets/public-wireguard.txt'):
+        assert catalog in names and archive.getinfo(catalog).file_size > 1_000, f'Missing or empty offline catalog: {catalog}'
 sdk = Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
 build_tools = sorted((sdk/'build-tools').iterdir(), reverse=True)
 directory = next(p for p in build_tools if (p/'apksigner').is_file() and (p/'aapt').is_file())
@@ -26,4 +32,4 @@ assert "package: name='app.quietvpn.quiet_vpn'" in metadata
 assert "versionCode:'80'" in metadata and "versionName:'1.1.1'" in metadata
 assert "sdkVersion:'26'" in metadata
 (apk.parent/'APK_VALIDATION.txt').write_text(signature + '\n' + metadata)
-print('APK archive, ARM ABIs, package ID, minimum SDK and signature validated.')
+print('APK archive, both native engines/ABIs, offline catalogs, package ID, minimum SDK and signature validated.')
