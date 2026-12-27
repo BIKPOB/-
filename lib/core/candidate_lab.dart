@@ -215,12 +215,15 @@ class CandidateLab {
         // consume search rotation or be marked as attempted. Keep the original
         // queue order despite asynchronous address resolution.
         entries.sort((a,b) => servers.indexOf(a.server).compareTo(servers.indexOf(b.server)));
-        await onAttempt?.call(entries.map((entry) => entry.server).toList());
-        if(!live()) return;
         try {
           update('Запуск проверочных прокси: ${entries.length} кандидата');
           await host.startCandidates(jsonEncode(CandidateConfig.build([
             for(final e in entries) (profile:e.server.profile,endpoint:e.endpoint,port:e.port)]))).timeout(const Duration(seconds:8));
+          // Mark only after the core accepted the candidate configuration. A
+          // local Xray startup failure is not a server attempt and must not
+          // consume this profile's rotation slot.
+          await onAttempt?.call(entries.map((entry) => entry.server).toList());
+          if(!live()) return;
         } catch(e) {
           await _stop();
           if(e is TimeoutException) throw StateError('Проверочный Xray не ответил вовремя; запуск VPN отменён');
