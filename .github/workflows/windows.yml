@@ -29,7 +29,9 @@ jobs:
       - name: Generate Windows runner
         run: python tools/bootstrap.py --platforms windows
       - name: Build Windows WLAN metadata helper
-        run: Add-Type -Path platform_templates/windows/WlanChannel.cs -OutputAssembly platform_templates/windows/QuietVpnWlanApi.dll -OutputType Library
+        run: |
+          $source = Get-Content platform_templates/windows/WlanChannel.cs -Raw
+          Add-Type -TypeDefinition $source -OutputAssembly platform_templates/windows/QuietVpnWlanApi.dll -OutputType Library
       - name: Test Windows WLAN channel metadata helper
         run: ./platform_templates/windows/network.ps1 -Operation check
       - name: Analyze and test Flutter
