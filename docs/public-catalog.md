@@ -215,3 +215,10 @@ Android JobScheduler обновляет эти группы примерно р�
 Живой igareck RU Mobile whitelist при проверке имел отметку 27.12.2026 13:12 (Москва) и 10 строк конфигураций, преимущественно несколько fingerprint-вариантов на двух endpoint. Это заметно меньше встроенного снимка и подчёркивает необходимость endpoint spreading и локального теста каждого профиля; количество строк не равно количеству независимых серверов.
 
 **Важно:** эта проверка не открывала VPN-туннели к каждому опубликованному endpoint. Feed HTTP 200, статус автора «alive/verified», DNS-ответ или TCP connect не подтверждают рабочий VPN. Доступность каждого узла нужно проверять из текущей сети пользователя отдельно: сначала протокольный handshake/HTTPS через proxy, затем полный системный туннель и HTTPS через него. Только последнее считается положительным обучающим результатом.
+
+
+### Android mirror fallback update
+
+The Android JobScheduler now uses the same fallback order as the Dart foreground loader: publisher mirror (for igareck), raw.githubusercontent.com, then GitHub Contents API. API JSON is base64-decoded and the decoded text is still revalidated by Dart before use. Each mirror request is bounded to 6-second connect/read timeouts and a 15-second total deadline so a blocked feed cannot monopolize the periodic job. A 14-feed worst case is bounded to roughly eight minutes before scheduler overhead.
+
+GitHub Contents API may omit the inline base64 content for files larger than 1 MiB. Such a source still needs raw delivery or a publisher mirror; on failure the previous cache/bundled snapshot is retained. The API fallback is a different hostname/path, not an independent hosting provider, so it does not eliminate concentration risk in GitHub infrastructure.
