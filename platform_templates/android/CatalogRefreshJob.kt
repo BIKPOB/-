@@ -92,7 +92,10 @@ object CatalogCache {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             if (scheduler.getPendingJob(7541) == null) scheduler.schedule(
                 JobInfo.Builder(7541, ComponentName(context, CatalogRefreshJob::class.java))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    // The full 14-feed refresh is a background bulk download.
+                    // Keep it off metered mobile data; the app's small recovery
+                    // whitelist refresh remains available on the active network.
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                     .setPeriodic(6 * 60 * 60 * 1000L)
                     .setPersisted(true).build())
         } catch (_: Exception) { /* Foreground refresh remains available. */ }
