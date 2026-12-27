@@ -1,6 +1,6 @@
 # Android signing continuity and AI-learning migration
 
-Status: permanent-signing wiring is now implemented on the working branch and awaiting CI validation plus owner-generated key/secrets. The encrypted learning archive remains a design only; do not publish a build that requires uninstalling the installed app until its learning data has a verified migration path.
+Status: permanent-signing wiring is implemented and validated by Android CI on the working branch. Production signing is still gated on owner-generated key material and protected GitHub Actions secrets. The user explicitly accepts a one-time clean install and loss of old local learning data; an encrypted learning archive remains a follow-up portability feature, not a blocker for this one-time transition.
 
 ## Decision
 
