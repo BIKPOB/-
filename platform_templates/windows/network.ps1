@@ -159,10 +159,10 @@ function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
    # The owner process must have exited before this operation. Remove only our
    # fixed adapter's configuration, including state left by forced termination.
    Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses -ErrorAction Stop
-   Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq '172.29.211.1' -or $_.IPAddress -eq 'fd7a:115c:a1e0::1','3fff::1' } | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop
+   Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -in @('172.29.211.1','fd7a:115c:a1e0::1','3fff::1') } | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop
    Get-NetRoute -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object DestinationPrefix -in @('0.0.0.0/0','::/0','0.0.0.0/1','128.0.0.0/1','::/1','8000::/1') | Remove-NetRoute -Confirm:$false -ErrorAction Stop
    $remaining=@(Get-NetRoute -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object DestinationPrefix -in @('0.0.0.0/0','::/0','0.0.0.0/1','128.0.0.0/1','::/1','8000::/1'))
-   $addresses=@(Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq '172.29.211.1' -or $_.IPAddress -eq 'fd7a:115c:a1e0::1','3fff::1' })
+   $addresses=@(Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -in @('172.29.211.1','fd7a:115c:a1e0::1','3fff::1') })
    if($remaining.Count -or $addresses.Count){throw 'Owned TUN cleanup not confirmed'}
   }
  }
