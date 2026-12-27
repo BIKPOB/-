@@ -86,6 +86,7 @@ jobs:
       - name: Verify APK and record build metadata
         env:
           REQUIRE_RELEASE_SIGNING: ${{ github.ref == 'refs/heads/main' }}
+          QUIET_VPN_EXPECTED_CERT_SHA256: ${{ vars.QUIET_VPN_CERT_SHA256 }}
         run: |
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/quiet-vpn-android.apk
