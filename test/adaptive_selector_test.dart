@@ -46,16 +46,21 @@ void main() {
     expect(restored.recentSpeed(server, wifi), 90000);
     expect(restored.score(server, 'wifi', 50), model.score(server, 'wifi', 50));
   });
-  test('seven-day proof is reused across sessions with weaker cross-network weight', () {
+  test('seven-day proof survives reconnects but never becomes cross-network priority', () {
     final model = AdaptiveSelector();
-    const wifi = NetworkContext(type:'wifi', session:'home');
-    const anotherWifi = NetworkContext(type:'wifi', session:'work');
-    const mobile = NetworkContext(type:'mobile', session:'lte');
+    const wifi = NetworkContext(type:'wifi', session:'home', historyKey:'home-router');
+    const wifiReconnect = NetworkContext(type:'wifi', session:'new-session', historyKey:'home-router');
+    const anotherWifi = NetworkContext(type:'wifi', session:'work', historyKey:'work-router');
+    const mobile = NetworkContext(type:'mobile', session:'lte',
+      operator:'25002', simOperator:'25002', roaming:false);
     final now = DateTime.utc(2026, 11, 9, 12);
     model.record(server, wifi, 'usable', now:now); // actual VPN HTTPS proof, speed unknown
     expect(model.workedBefore(server, wifi, now:now), isTrue);
-    expect(model.workedBefore(server, anotherWifi, now:now), isTrue);
-    expect(model.workedBefore(server, mobile, now:now), isTrue);
+    expect(model.workedBefore(server, wifiReconnect, now:now), isTrue,
+      reason:'A new session on the same learning scope must retain proven history');
+    expect(model.workedBefore(server, anotherWifi, now:now), isFalse);
+    expect(model.workedBefore(server, mobile, now:now), isFalse,
+      reason:'Wi-Fi success is not proof of mobile availability');
     expect(model.experienceScore(server, wifi, now:now),
       greaterThan(model.experienceScore(server, anotherWifi, now:now)));
     expect(model.experienceScore(server, anotherWifi, now:now),
@@ -71,7 +76,9 @@ void main() {
       now:now.add(const Duration(days:8))), isFalse);
     final saved = model.encode();
     expect(saved, isNot(contains('secret-profile')));
-    expect(AdaptiveSelector.decode(saved).workedBefore(server, anotherWifi, now:now), isTrue);
+    final restored = AdaptiveSelector.decode(saved);
+    expect(restored.workedBefore(server, wifiReconnect, now:now), isTrue);
+    expect(restored.workedBefore(server, anotherWifi, now:now), isFalse);
   });
   test('learned verified VPN survives a full diagnostic journal and restart', () {
     final model = AdaptiveSelector();
