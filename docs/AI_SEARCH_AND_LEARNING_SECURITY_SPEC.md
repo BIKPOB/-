@@ -300,3 +300,8 @@ The 15-second quick-search deadline is shared across the whole attempt sequence.
 ### Persisted scope-key privacy correction
 
 Neural scope-model map keys are now SHA-256 tokens of sourceLearningScope rather than raw strings. This prevents mobile operator/SIM codes from being stored directly as map keys. Version-5 stores created by earlier builds may contain raw scope strings; decode migrates them to the same SHA-256 key before the next save, preserving their weights. A regression test verifies that a mobile scope such as MCC/MNC metadata is absent from newly encoded selector data and that a legacy raw key restores into the same local model. This remains pseudonymization, not keyed HMAC or encryption; the application still has an HMAC hardening task.
+
+
+### Per-network cache key privacy correction
+
+The same one-way persisted-key function is now applied to the DPI cache, network-analysis cache and protocol-health snapshot. Their serialized map keys and inner networkKey/key fields contain SHA-256 tokens of environmentKey; the raw key is reconstructed only in memory after matching the current network. Older raw-key entries are migrated on load, preserving their measurements. This closes the remaining direct mobile operator/SIM-code exposure found in network.lab.v1 and protocol.health.v1. The identifiers remain pseudonymous rather than secret-backed; HMAC and physical file/ACL inspection remain separate hardening tasks.
