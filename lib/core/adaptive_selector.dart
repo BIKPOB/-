@@ -132,8 +132,10 @@ class AdaptiveSelector {
   void record(VpnServer server, NetworkContext context, String outcome,
       {int? speed, int? verifiedLatencyMs, DateTime? now}) {
     final clock = (now ?? DateTime.now()).toUtc();
+    final scopeId = _learningScopeId(context);
     journal.add({'time': clock.toIso8601String(),
-      'profile': key(server, context.environmentKey), 'profileId': profileId(server), 'network': context.type,
+      'profile': key(server, context.environmentKey), 'profileId': profileId(server),
+      'scopeId': scopeId, 'network': context.type,
       'protocol': server.protocol, 'outcome': outcome, 'bytesPerSecond': speed,
       'verifiedLatencyMs': verifiedLatencyMs});
     while (journal.length > journalLimit) { journal.removeAt(0); }
@@ -151,6 +153,7 @@ class AdaptiveSelector {
       contexts.insert(0, {
         'time': clock.toIso8601String(),
         'networkKey': key(server, context.environmentKey),
+        'scopeId': scopeId,
         'network': context.type,
         'verifiedLatencyMs': verifiedLatencyMs,
       });
@@ -159,6 +162,11 @@ class AdaptiveSelector {
     }
   }
   String key(VpnServer s, String network) => sha256.convert(utf8.encode('$network|${s.protocol}|${s.profile}')).toString();
+
+  /// Persist only a one-way scope token; this lets proven history survive a
+  /// reconnect without allowing a Wi-Fi success to become a mobile priority.
+  String _learningScopeId(NetworkContext context) =>
+      sha256.convert(utf8.encode(context.sourceLearningScope)).toString();
 
   /// Network-independent hash: reuse knowledge when a server appears in a
   /// refreshed subscription or when mobile and Wi-Fi have different sessions.
@@ -183,15 +191,24 @@ class AdaptiveSelector {
       if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
       if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') return false;
     }
+    final scopeId = _learningScopeId(context);
     for (final row in _relatedRows(sameNetwork, id)) {
       final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(days: 7)) { continue; }
-      if (row['profile'] == sameNetwork &&
+      final exactNetwork = row['profile'] == sameNetwork;
+      if (exactNetwork &&
           (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
           age < const Duration(minutes: 10)) { return false; }
-      if (row['outcome'] == 'verified' || row['outcome'] == 'usable') { return true; }
+      // Only a verified result from this learning scope may receive the
+      // historical-first scheduling priority. Other scopes remain weak
+      // ranking evidence in experienceScore(), never a proof of availability.
+      final sameScope = row['scopeId'] == scopeId ||
+          (row['scopeId'] == null && exactNetwork); // legacy journal migration
+      if (sameScope && (row['outcome'] == 'verified' || row['outcome'] == 'usable')) {
+        return true;
+      }
     }
     // Recent TCP failures do not evict verified VPN results from long-lived
     // memory. A fresh negative on this network was handled above.
@@ -199,7 +216,9 @@ class AdaptiveSelector {
       final stamp = DateTime.tryParse(proof['time']?.toString() ?? '');
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
-      if (!age.isNegative && age < const Duration(days: 7)) { return true; }
+      final sameScope = proof['scopeId'] == scopeId ||
+          (proof['scopeId'] == null && proof['networkKey'] == sameNetwork);
+      if (!age.isNegative && age < const Duration(days: 7) && sameScope) { return true; }
     }
     return false;
   }
