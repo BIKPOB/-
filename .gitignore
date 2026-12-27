@@ -9,3 +9,8 @@ runtime/
 *.conf
 *.key
 __pycache__/
+
+# Never commit the Android release signing material.
+android/key.properties
+*.jks
+*.keystore
