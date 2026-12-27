@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
-import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/core/adaptive_selector.dart';
 import 'package:quiet_vpn/core/models.dart';
@@ -22,7 +22,7 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
         return false;
       }
   }
-  final scopeId = sha256.convert(utf8.encode(c.sourceLearningScope)).toString();
+  final scopeId = crypto.sha256.convert(utf8.encode(c.sourceLearningScope)).toString();
   for (final row in m.journal.reversed) {
     if (row['profile'] != same && row['profileId'] != id) continue;
     final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
