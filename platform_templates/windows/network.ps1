@@ -40,11 +40,11 @@ function Get-NetworkFingerprint([string]$AdapterGuid,[string]$ProfileName,[strin
  try { return ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-','') }
  finally { $hash.Dispose() }
 }
-function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
+function Get-WifiCenterFrequency([Nullable[uint32]]$Channel,[int]$Build=[Environment]::OSVersion.Version.Build) {
  if($null -eq $Channel) { return $null }
  # Windows 11 can use 6 GHz, whose channel numbers overlap 2.4/5 GHz.
  # Until the API returns center frequency, keep newer systems unscoped rather than misclassifying 6 GHz.
- if([Environment]::OSVersion.Version.Build -ge 22000) { return $null }
+ if($Build -ge 22000) { return $null }
  $c=[int]$Channel
  if($c -ge 1 -and $c -le 13) { return 2407 + (5*$c) }
  if($c -eq 14) { return 2484 }
@@ -67,8 +67,9 @@ switch ($Operation) {
    @{channel=36;expected=5180}, @{channel=149;expected=5745},
    @{channel=0;expected=$null}, @{channel=178;expected=$null}
   )
+  if($null -ne (Get-WifiCenterFrequency ([uint32]1) 22000)){throw 'Windows 11 ambiguous channels must remain unscoped'}
   foreach($case in $cases) {
-   $actual=Get-WifiCenterFrequency ([uint32]$case.channel)
+   $actual=Get-WifiCenterFrequency ([uint32]$case.channel) 20348
    if($null -eq $case.expected) {
     if($null -ne $actual){throw "Unexpected Wi-Fi frequency for channel $($case.channel): $actual"}
    } elseif($actual -ne $case.expected) {
