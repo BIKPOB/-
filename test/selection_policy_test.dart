@@ -11,6 +11,13 @@ void main() {
     expect(policy.deepSeconds, 100);
   });
 
+  test('quick first-win screening reserves two tunnel attempts', () {
+    expect(SelectionPolicy.quickFirstWinsSeconds(15), 4);
+    expect(SelectionPolicy.quickFirstWinsSeconds(12), 2);
+    expect(SelectionPolicy.quickFirstWinsSeconds(10), 1);
+    expect(SelectionPolicy.quickFirstWinsSeconds(8), 1);
+  });
+
   test('policy accepts expanded but bounded candidate counts', () {
     final policy = SelectionPolicy.parse('{"schema":1,"version":3,"region":"RU",'
       '"fastCandidates":48,"deepCandidates":96,"fastSeconds":45,"deepSeconds":100}');
