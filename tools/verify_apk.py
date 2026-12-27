@@ -6,6 +6,8 @@ import subprocess
 import sys
 import zipfile
 
+from release_signing_material import CERT_SHA256
+
 apk = Path(sys.argv[1]).resolve()
 version_text = (Path(__file__).resolve().parents[1] / "pubspec.yaml").read_text()
 version_match = re.search(
@@ -73,14 +75,13 @@ if os.environ.get("REQUIRE_RELEASE_SIGNING", "").lower() == "true":
         "Production APK must not use the Android debug certificate."
     )
     expected_fingerprint = (
-        os.environ.get("QUIET_VPN_EXPECTED_CERT_SHA256", "")
+        os.environ.get("QUIET_VPN_EXPECTED_CERT_SHA256", CERT_SHA256)
         .replace(":", "")
         .strip()
         .lower()
     )
     assert re.fullmatch(r"[0-9a-f]{64}", expected_fingerprint), (
-        "Set repository Actions variable QUIET_VPN_CERT_SHA256 "
-        "to the publisher certificate SHA-256."
+        "Embedded publisher certificate SHA-256 is missing or malformed."
     )
     match = re.search(
         r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F:]+)",
