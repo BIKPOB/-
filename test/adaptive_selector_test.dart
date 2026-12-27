@@ -221,15 +221,15 @@ void main() {
     expect(selector.model.trainingSamples, 0);
     selector.observe(server, 'wifi', 55, success:true, context:wifi, reward:.9);
     expect(selector.model.trainingSamples, 1);
-    expect(selector.scopeModels[wifi.sourceLearningScope]!.trainingSamples, 1);
+    expect(selector.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
     selector.observe(server, 'mobile', 90, success:false, context:mobile, reward:.1);
     expect(selector.model.trainingSamples, 2);
-    expect(selector.scopeModels[wifi.sourceLearningScope]!.trainingSamples, 1);
-    expect(selector.scopeModels[mobile.sourceLearningScope]!.trainingSamples, 1);
+    expect(selector.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
+    expect(selector.scopeModels[NetworkContext.persistedKey(mobile.sourceLearningScope)]!.trainingSamples, 1);
     final restored = AdaptiveSelector.decode(selector.encode());
     expect(restored.model.trainingSamples, 2);
-    expect(restored.scopeModels[wifi.sourceLearningScope]!.trainingSamples, 1);
-    expect(restored.scopeModels[mobile.sourceLearningScope]!.trainingSamples, 1);
+    expect(restored.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
+    expect(restored.scopeModels[NetworkContext.persistedKey(mobile.sourceLearningScope)]!.trainingSamples, 1);
   });
 
   test('quality reward ranks measured fast outcomes over measured slow outcomes', () {
