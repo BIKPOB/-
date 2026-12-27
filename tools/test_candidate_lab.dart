@@ -32,6 +32,11 @@ class Host implements CandidateHost {
   }
   @override Future<void> stopCandidates() async {stops++;running=false;}
 }
+class TimeoutStartHost extends Host {
+  @override Future<void> startCandidates(String configuration) async {
+    throw TimeoutException('candidate core startup timed out');
+  }
+}
 class Probe extends NetworkAnalyzer {
   Probe(this.host);final Host host;
   int handshakes=0,maxHandshakes=0,downloads=0,maxDownloads=0;
@@ -318,6 +323,17 @@ Future<void> recoveryRegression() async {
   check(result.every((r)=>r.latencyMs==45 && r.error==null && r.speeds.isEmpty),'Blocked first control hid passing second control');
   check(probe.calls==12,'Recovery did not race both independent controls');
   check(!host.running,'Recovery core leaked');
+  final startupHost=TimeoutStartHost();
+  final startupAttempted=<VpnServer>[];
+  final startupResults=await CandidateLab(startupHost,probe:OneControlBlockedProbe()).run(
+    [fixture(1),fixture(2)],deep:false,metered:true,firstWins:true,
+    policy:const SelectionPolicy(fastSeconds:4),
+    routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{startupAttempted.addAll(batch);});
+  check(startupResults.length==2 &&
+    startupResults.every((r)=>r.error?.contains('Проверочный Xray не запустился')==true),
+    'Candidate-core startup timeout aborted the search instead of returning to the tunnel queue');
+  check(startupAttempted.isEmpty,'A candidate-core startup timeout consumed server rotation');
   final literal=VpnServer.fromJson({...fixture(1).toJson(),'host':'203.0.113.1',
     'profile':fixture(1).profile.replaceAll('node1.example','203.0.113.1')});
   final withoutDns=await CandidateLab(FailedDnsHost(),probe:BlockedControlProbe(),recovery:true).run(
