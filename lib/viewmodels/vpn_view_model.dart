@@ -1152,7 +1152,9 @@ class VpnViewModel extends ChangeNotifier {
         final xrayClock = Stopwatch()..start();
         final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,policy:SelectionPolicy(
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
-            fastSeconds:quickFirstWins ? min(7,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds-5))
+            // Proxy-only first-win screening is capped at 4s so the 15s
+            // quick budget still reserves time for two full tunnel attempts.
+            fastSeconds:quickFirstWins ? min(4,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds-10))
               : min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
             deepSeconds:min(_searchRecovery ? 18 : _policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds))),
           onAttempt:attempted, firstWins:quickFirstWins, routeValid:validRoute, status:(value){autoStatus=value;_notify();},
