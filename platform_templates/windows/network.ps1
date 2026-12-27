@@ -97,6 +97,25 @@ function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
  if($c -ge 32 -and $c -le 177) { return 5000 + (5*$c) }
  return $null
 }
+ 'check' {
+  # Exercise the native WLAN API binding without requiring a Wi-Fi adapter on CI.
+  $null=Get-WifiChannel ([guid]::Empty)
+  $cases=@(
+   @{channel=1;expected=2412}, @{channel=6;expected=2437},
+   @{channel=11;expected=2462}, @{channel=14;expected=2484},
+   @{channel=36;expected=5180}, @{channel=149;expected=5745},
+   @{channel=0;expected=$null}, @{channel=178;expected=$null}
+  )
+  foreach($case in $cases) {
+   $actual=Get-WifiCenterFrequency ([uint32]$case.channel)
+   if($null -eq $case.expected) {
+    if($null -ne $actual){throw "Unexpected Wi-Fi frequency for channel $($case.channel): $actual"}
+   } elseif($actual -ne $case.expected) {
+    throw "Wrong Wi-Fi frequency for channel $($case.channel): $actual"
+   }
+  }
+  'Windows WLAN channel helper OK'
+ }
  'network' {
   $physical=@(Get-NetAdapter -Physical | Where-Object Status -eq 'Up')
   $routes=@(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceIndex -in $physical.ifIndex } | Sort-Object { Get-CombinedMetric $_ })
