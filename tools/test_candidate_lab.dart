@@ -284,6 +284,22 @@ class BlockedControlProbe extends NetworkAnalyzer {
 class FailedDnsHost extends Host {
   @override Future<String> resolveCandidate(String host) async => throw const SocketException('DNS unavailable');
 }
+class ReorderedDnsHost extends Host {
+  @override Future<String> resolveCandidate(String host) async {
+    final id=int.parse(RegExp(r'node(\\d+)').firstMatch(host)!.group(1)!);
+    await Future<void>.delayed(Duration(milliseconds:(4-id)*15));
+    return '203.0.113.$id';
+  }
+}
+Future<void> stableAttemptOrder() async {
+  final attempted=<String>[];
+  await CandidateLab(ReorderedDnsHost(),probe:OneControlBlockedProbe()).run(
+    [fixture(1),fixture(2),fixture(3)],deep:false,metered:true,healthOnly:true,
+    routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{attempted.addAll(batch.map((s)=>s.id));});
+  check(attempted.join(',')=='1,2,3',
+    'Concurrent DNS resolution changed the candidate queue order');
+}
 Future<void> recoveryRegression() async {
   final probe=BlockedControlProbe(),host=Host();
   final attempted=<VpnServer>[];
@@ -329,6 +345,7 @@ Future<void> main() async {
   await rotationIntegration();
   await raceAndValidation();
   await resolveCacheIntegration();
+  await stableAttemptOrder();
   await firstWinsLab();
   await stalledTlsRegression();
   final candidates=[fixture(1),fixture(2),fixture(3)];
