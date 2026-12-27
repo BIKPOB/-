@@ -290,3 +290,8 @@ This closes the uncertainty about whether new 3.1.2 writes use DPAPI: source ins
 ### Candidate-rotation correction
 
 The candidate-lab attempt callback now runs only after the native candidate core has successfully accepted the validated/resolved configuration. Malformed profiles, DNS failures and local core-start failures do not consume the server's search-rotation slot. The callback batch is sorted back to the original queue order after parallel DNS resolution. Deterministic integration coverage checks each of these cases.
+
+
+### Quick-search budget and preflight failure fallback
+
+The 15-second quick-search deadline is shared across the whole attempt sequence. Proxy-only first-win screening is capped at four seconds; this reserves roughly ten seconds for two five-second full-tunnel attempts. The candidate lab's quick DNS timeout is two seconds and its native candidate-core startup is bounded by the remaining screening budget. A candidate-core startup timeout is reported as a local screening failure and returns control to the original AI-ranked tunnel queue; it no longer throws an error that aborts the whole quick search. This is separate from the per-candidate full-tunnel verification, which remains authoritative.
