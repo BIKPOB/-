@@ -489,25 +489,10 @@ class AdaptiveSelector {
             continue;
           }
           final storedKey = entry.key as String;
-          // Version-5 builds before this migration stored raw sourceLearningScope
-          // strings (including mobile operator/SIM codes). Hash them on load so
-          // new writes never persist those identifiers in map keys.
-          final scopeKey = RegExp(r'^[0-9a-f]{64}
-        }
-      }
-      selector.history.addAll(parsed);
-      // Samples describe the restored weights, not the retained journal.
-      // Do not claim training progress when the serialized model was rejected.
-      final sampleCount = j['samples'];
-      selector.samples = (version == 4 || version == 5) && restored != null &&
-          sampleCount is int && sampleCount >= 0 ? sampleCount : 0;
-    } catch (_) {
-      return AdaptiveSelector();
-    }
-    return selector;
-  }
-}
-).hasMatch(storedKey)
+          // Older version-5 builds stored raw sourceLearningScope strings
+          // (including mobile operator/SIM codes). Hash on load to preserve
+          // model weights without persisting those identifiers.
+          final scopeKey = RegExp(r'^[0-9a-f]{64}$').hasMatch(storedKey)
               ? storedKey
               : sha256.convert(utf8.encode(storedKey)).toString();
           final local = NeuralModel.fromJson(entry.value);
