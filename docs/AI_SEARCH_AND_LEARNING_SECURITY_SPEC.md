@@ -305,3 +305,20 @@ Neural scope-model map keys are now SHA-256 tokens of sourceLearningScope rather
 ### Per-network cache key privacy correction
 
 The same one-way persisted-key function is now applied to the DPI cache, network-analysis cache and protocol-health snapshot. Their serialized map keys and inner networkKey/key fields contain SHA-256 tokens of environmentKey; the raw key is reconstructed only in memory after matching the current network. Older raw-key entries are migrated on load, preserving their measurements. This closes the remaining direct mobile operator/SIM-code exposure found in network.lab.v1 and protocol.health.v1. The identifiers remain pseudonymous rather than secret-backed; HMAC and physical file/ACL inspection remain separate hardening tasks.
+
+### Retention audit update (2026-12-27)
+
+A second pass over the current branch found that the implementation is no longer using the earlier 32-scope cap. The current limits are:
+
+- AdaptiveSelector.scopeModelLimit = 128. When a 129th distinct learning scope is created, _modelFor() removes the least-recently-used scope model. The JSON decoder also retains only the newest 128 entries if an oversized map is encountered.
+- FeatureStats.maxNetworks = 128 and maxFeaturesPerNetwork = 300. _prune() removes oldest feature rows and, when there are more than 128 network buckets, removes the least recently updated network bucket.
+- The diagnostic journal is bounded to 1,000 rows and the proven-profile map to 800 profile fingerprints (up to three context proofs per profile).
+
+These caps bound memory and secure-storage growth, but they are lossy retention policies. The scoped model weights are not fully reconstructible from the bounded diagnostic journal after eviction. FeatureStats aggregates removed by pruning are also not recoverable. This is not a data-loss event for ordinary switching between a small number of known Wi-Fi/mobile scopes, but it means the implementation cannot promise indefinite preservation of every historical scope.
+
+Release follow-up:
+1. Do not silently describe the current policy as history is never deleted. State the bounded retention explicitly until an archive/compaction design is implemented.
+2. Before increasing limits, measure serialized selector.v2 and network.lab.v1 size on a realistic device; blindly raising caps can cause slow writes and storage pressure.
+3. Preferred design: retain durable per-scope summaries (small sufficient statistics / model checkpoints) separately from the short diagnostic journal, with explicit versioning, integrity checks, migration tests and an opt-in export/import backup. Eviction may discard only reconstructible diagnostic detail, never the only copy of a trained scope model.
+4. Add tests that exceed each configured cap, verify which information survives restart, and prove that resetLearning clears every archive/checkpoint while leaving imported profiles and credentials intact.
+5. The app currently has no user-facing export/import path for learning data. Because Android signing continuity is unresolved, do not use a clean reinstall as a migration strategy.
