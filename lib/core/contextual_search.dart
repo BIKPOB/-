@@ -14,7 +14,7 @@ import 'network_context.dart';
 class SourceReliability {
   final Map<String, List<double>> _stats = {};
   static const halfLife = Duration(hours: 48);
-  static const maxSources = 192;
+  static const maxSources = 4096;
   int get learnedSources => _stats.length;
   String _origin(VpnServer server) {
     var origin = server.source.trim().toLowerCase();
