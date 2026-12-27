@@ -477,8 +477,13 @@ class AdaptiveSelector {
       selector.sourceReliability = SourceReliability.decode(j['sourceReliability']);
       selector.model = restored ?? NeuralModel();
       final scoped = j['scopeModels'];
-      if (version == 5 && scoped is Map && scoped.length <= scopeModelLimit) {
-        for (final entry in scoped.entries) {
+      if (version == 5 && scoped is Map) {
+        // Keep the newest LRU scopes if a persisted store exceeds the current
+        // cap. An oversized scope map must not reset every local model.
+        final entries = scoped.entries.toList();
+        final start = entries.length > scopeModelLimit
+            ? entries.length - scopeModelLimit : 0;
+        for (final entry in entries.skip(start)) {
           if (entry.key is! String || (entry.key as String).isEmpty ||
               (entry.key as String).length > 256) {
             continue;
