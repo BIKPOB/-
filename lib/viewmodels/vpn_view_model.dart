@@ -237,10 +237,14 @@ class VpnViewModel extends ChangeNotifier {
   DpiSnapshot? _knownDpi(NetworkContext context) {
     final now = DateTime.now();
     if (_dpi?.fresh(context, now) == true) return _dpi;
-    final stored = (_labStorage['dpi'] as Map?)?[context.environmentKey];
+    final dpi = _labStorage['dpi'] as Map? ?? const {};
+    final stored = dpi[context.persistedEnvironmentKey] ?? dpi[context.environmentKey];
     if (stored is Map) {
       try {
-        final parsed = DpiSnapshot.fromJson(Map<String, dynamic>.from(stored));
+        // Restore the raw key only in memory; persisted JSON contains its hash.
+        final normalized = Map<String, dynamic>.from(stored)
+          ..['key'] = context.environmentKey;
+        final parsed = DpiSnapshot.fromJson(normalized);
         if (parsed.fresh(context, now)) return _dpi = parsed;
       } catch (_) { /* Ignore a damaged saved verdict and measure again. */ }
     }
@@ -259,8 +263,10 @@ class VpnViewModel extends ChangeNotifier {
         if (_disposed || !result.fresh(current, DateTime.now())) return null;
         _dpi = result;
         final all = Map<String, dynamic>.from((_labStorage['dpi'] as Map?) ?? {});
-        all.remove(context.environmentKey);
-        all[context.environmentKey] = result.toJson();
+        final storedKey = context.persistedEnvironmentKey;
+        all.remove(context.environmentKey); // legacy raw key
+        all.remove(storedKey);
+        all[storedKey] = Map<String, dynamic>.from(result.toJson())..['key'] = storedKey;
         while (all.length > 20) { all.remove(all.keys.first); }
         _labStorage['dpi'] = all;
         await _saveLab();
@@ -275,6 +281,45 @@ class VpnViewModel extends ChangeNotifier {
   String analysisStatus = 'Автоанализ сети: ожидание прямого маршрута';
   Map<String,dynamic> _labStorage = {};
   FeatureStats? _featureStats;
+  /// Migrate legacy raw environment keys in persisted DPI/analysis caches.
+  /// The raw key is restored only in memory when the current network matches.
+  bool _migrateNetworkLabKeys() {
+    var changed = false;
+    final rawDpi = _labStorage['dpi'];
+    if (rawDpi is Map) {
+      final migrated = <String,dynamic>{};
+      for (final entry in rawDpi.entries) {
+        final rawKey = entry.key.toString();
+        final storedKey = NetworkContext.persistedKey(rawKey);
+        if (entry.value is! Map) continue;
+        final value = Map<String,dynamic>.from(entry.value as Map);
+        final innerKey = value['key']?.toString() ?? rawKey;
+        final storedInnerKey = NetworkContext.persistedKey(innerKey);
+        if (rawKey != storedKey || innerKey != storedInnerKey) changed = true;
+        value['key'] = storedInnerKey;
+        migrated[storedKey] = value;
+      }
+      if (changed || migrated.length != rawDpi.length) _labStorage['dpi'] = migrated;
+    }
+    final rawAnalyses = _labStorage['analyses'];
+    if (rawAnalyses is List) {
+      final migrated = <Map<String,dynamic>>[];
+      for (final entry in rawAnalyses) {
+        if (entry is! Map) continue;
+        final value = Map<String,dynamic>.from(entry);
+        final rawKey = value['key']?.toString();
+        if (rawKey != null) {
+          final storedKey = NetworkContext.persistedKey(rawKey);
+          if (rawKey != storedKey) changed = true;
+          value['key'] = storedKey;
+        }
+        migrated.add(value);
+      }
+      _labStorage['analyses'] = migrated;
+    }
+    return changed;
+  }
+
   /// Per-network property statistics (SNI, port, security, /24 ...), kept in the lab storage.
   FeatureStats get _features => _featureStats ??= FeatureStats(_labStorage['features']);
   final ResolveCache _resolveCache = ResolveCache();
@@ -344,9 +389,11 @@ class VpnViewModel extends ChangeNotifier {
         analysisStatus='Сеть изменилась: прямые измерения отклонены';return;
       }
       networkAnalysis=value;analysisStatus=value.label;
+      final storedKey = NetworkContext.persistedKey(value.key);
       final entries=(_labStorage['analyses'] as List? ?? []).whereType<Map>()
-        .where((m)=>m['key']!=value.key).take(7).toList();
-      _labStorage['analyses']=[value.toJson(),...entries];await _saveLab();
+        .where((m)=>m['key']!=storedKey && m['key']!=value.key).take(7).toList();
+      final storedAnalysis = Map<String,dynamic>.from(value.toJson())..['key']=storedKey;
+      _labStorage['analyses']=[storedAnalysis,...entries];await _saveLab();
     } catch(e) {analysisStatus='Анализ сети не завершён: ${e.runtimeType}';}
     finally {analyzingNetwork=false;done.complete();_analysisPending=null;if(!_disposed)_notify();}
   }
@@ -2000,9 +2047,13 @@ class VpnViewModel extends ChangeNotifier {
         final raw=await store.loadNetworkLab();
         if(raw!=null) { _labStorage=Map<String,dynamic>.from(jsonDecode(raw) as Map); _featureStats = null; }
         if(_labStorage['policy'] is String) { final saved=SelectionPolicy.parse(_labStorage['policy'] as String); if(saved.version >= 2) _policy=saved; }
+        if (_migrateNetworkLabKeys()) await _saveLab();
         final context=await _network();
         for(final entry in _labStorage['analyses'] as List? ?? []) {
-          final a=NetworkAnalysis.fromJson(Map<String,dynamic>.from(entry as Map));
+          final stored = Map<String,dynamic>.from(entry as Map);
+          if (stored['key'] != context.persistedEnvironmentKey) continue;
+          stored['key'] = context.environmentKey; // raw key exists only in memory
+          final a=NetworkAnalysis.fromJson(stored);
           if(a.fresh(context,DateTime.now())) {networkAnalysis=a;analysisStatus=a.label;break;}
         }
       } catch(_) { }
