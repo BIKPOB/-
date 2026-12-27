@@ -231,3 +231,10 @@ This addendum supersedes any earlier audit statements below where the implementa
 - The Windows network snapshot currently classifies WWAN from `NdisPhysicalMedium`, but does not expose a trustworthy MCC/MNC, active SIM operator, or roaming flag. `NetworkContext.mobileOperator` is therefore null on this path and `sourceLearningScope` falls back to a session-isolated unknown-mobile key.
 - Do not infer the carrier from the Windows connection-profile display name or adapter description; these are user/driver-controlled labels and could merge unrelated operators or networks.
 - Android has a separate active-data-subscription reader and uses operator/SIM/roaming metadata. Windows needs a reviewed Mobile Broadband API/WWAN source (or a user-confirmed carrier mapping) before it can share the same wider mobile learning pool. Until then, isolated unknown-mobile learning is safer than cross-carrier contamination.
+
+
+### Follow-up: Windows network fingerprint when profile names are absent
+
+- The Windows scope fingerprint now includes the adapter GUID, connection-profile name (if present), sorted IPv4/IPv6 default gateways, DNS server addresses and IP prefix lengths before hashing. This keeps two routers distinguishable even if Windows does not return a connection-profile name; raw profile/gateway/DNS values are not returned to Dart or stored in the learning record.
+- The Windows `-Operation check` self-test now verifies deterministic fingerprints and that changing the gateway or DNS changes the hash.
+- This remains an unsalted local SHA-256 pseudonym, not HMAC or encryption. It is also a link fingerprint, not a perfect identity: networks with identical adapter/profile/gateway/DNS/prefix tuples can collide by design. Per-install secret-backed HMAC remains a privacy hardening task.
