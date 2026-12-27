@@ -1,12 +1,12 @@
 # Android signing continuity and AI-learning migration
 
-Status: permanent-signing wiring is implemented and validated by Android CI on the working branch. Production signing is still gated on owner-generated key material and protected GitHub Actions secrets. The user explicitly accepts a one-time clean install and loss of old local learning data; an encrypted learning archive remains a follow-up portability feature, not a blocker for this one-time transition.
+Status: a permanent release-signing identity is generated and wired into Android CI. At the owner's explicit request, the JKS and passwords are embedded in public source code rather than GitHub Secrets. This is intentionally insecure: anyone who can read the repository can extract the private key and sign APKs. The user accepts this trade-off. The user also accepts a one-time clean install and loss of old local learning data; an encrypted learning archive remains a follow-up portability feature.
 
 ## Decision
 
 Use both mechanisms, for different purposes:
 
-1. Establish one permanent Android release keystore for every future release. Store it only in protected GitHub Actions secrets; never commit the keystore or passwords. All future APKs must be signed with the same certificate. A debug key is not a release-signing strategy.
+1. Establish one permanent Android release keystore for every future release. The current owner-authorized implementation embeds it in `tools/release_signing_material.py`; this is public and grants every repository reader the ability to sign APKs. Do not reuse this approach for commercial or security-sensitive applications.
 2. Add an explicit, user-controlled encrypted learning backup/restore archive. This is a portability and disaster-recovery feature, not a substitute for stable signing.
 
 A new permanent key only enables in-place updates for installations already signed by that same key. It cannot update APKs signed with a different certificate.
@@ -39,18 +39,16 @@ Do not imply that installing a second app with a different package name can read
 
 ## Permanent release signing
 
-Generate the key once on a trusted local computer; do not send the private keystore or passwords in chat and do not commit them:
+The owner explicitly instructed the project to avoid GitHub Actions Secrets and embed the signing material in public source code.
 
-```powershell
-keytool -genkeypair -v -keystore quiet-vpn-release.jks -storetype JKS -keyalg RSA -keysize 4096 -validity 10000 -alias quiet-vpn
-keytool -list -v -keystore quiet-vpn-release.jks -alias quiet-vpn
-[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\\quiet-vpn-release.jks))) | Set-Clipboard
-```
+- `tools/release_signing_material.py` contains the Base64 JKS, passwords, alias and pinned certificate SHA-256.
+- `tools/prepare_release_signing.py` materializes `android/app/quiet-vpn-release.jks` and `android/key.properties` on each CI runner.
+- Android CI signs all APK builds with this same identity and `tools/verify_apk.py` checks the exact certificate fingerprint.
+- The JKS and generated properties are ignored by Git; only the source material is committed.
 
-Record the certificate SHA-256 fingerprint from `keytool -list -v`. Configure these protected repository Actions secrets: `QUIET_VPN_KEYSTORE_BASE64` (Base64 file), `QUIET_VPN_KEYSTORE_PASSWORD`, `QUIET_VPN_KEY_ALIAS`, and `QUIET_VPN_KEY_PASSWORD`. Configure repository Actions variable `QUIET_VPN_CERT_SHA256` with the certificate fingerprint (hex, colons optional). The workflow injects the keystore only into a production runner; PR builds remain debug-signed and are not distributable. The APK verifier rejects a debug signer and rejects any fingerprint that differs from the pinned variable.
-- Add a CI gate that fails if a release APK is signed with the debug certificate or if the fingerprint changes unexpectedly.
-- Keep the keystore offline in a second secure backup under owner control. Never put it in Actions artifacts, build logs, or repository history.
-- Increase versionCode for the next release; the existing public v1.1.1/build 80 tag must not be overwritten.
+**Security consequence accepted by the owner:** this is not secret storage. Any person with read access to the public repository can recover the private signing key and password, create an APK signed as Quiet VPN, and distribute it. Android's update-signature check will accept that signature. The certificate is self-signed and does not prove that a build came from the official CI. The only benefit is stable update compatibility, not publisher authenticity or key confidentiality.
+
+The signing identity currently pinned by CI has certificate SHA-256: `517add5d3672079c95f9ec355fea4fff691a0dbe6697486a1bb9082b091c2530`.
 
 ## Release gate
 
