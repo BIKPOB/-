@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:quiet_vpn/core/network_access.dart';
 import 'package:quiet_vpn/core/traffic.dart';
@@ -149,6 +150,11 @@ class HttpsOnlyQuickEngine extends ProxyLabEngine implements QuickProbeSupport {
     controller.add(const EngineEvent(ConnectionState.connected,
       'HTTPS через Xray подтверждён', false, null, null, true));
   }
+}
+class MobileLabEngine extends WireGuardHealthEngine {
+  MobileLabEngine(this.context);
+  final NetworkContext context;
+  @override Future<NetworkContext> readNetwork() async => context;
 }
 class HealthLabFixture extends CandidateLab {
   HealthLabFixture(super.host);
@@ -387,6 +393,37 @@ class StalledSearchEngine extends ControlledEngine {
   @override Future<void> connect(VpnServer server, Credentials? credentials) async { connects++; }
 }
 void main() {
+  test('legacy network lab keys migrate without losing the same-network analysis', () async {
+    const context = NetworkContext(type:'mobile', session:'mobile-session',
+      operator:'25002', simOperator:'25002', roaming:false);
+    final rawKey = context.environmentKey;
+    final analysis = NetworkAnalysis(rawKey, DateTime.now(), 3, [12,14,13],
+      true, true, const [], session:context.session);
+    final profiles = MemoryProfiles()..networkLab = jsonEncode({
+      'dpi': {rawKey: {'key':rawKey, 'time':DateTime.now().millisecondsSinceEpoch,
+        'verdict':'open', 'outcomes':{'www.google.com':'passed'}}},
+      'analyses': [analysis.toJson()],
+    });
+    final engine = MobileLabEngine(context);
+    final vm = VpnViewModel(engine, profiles, ServerMonitor(),
+      baselineMonitor:IdleBaselineMonitor(),
+      catalogLoader:()async=>const PublicCatalogResult([],false,0));
+    try {
+      await vm.initialize();
+      final persisted = jsonDecode(profiles.networkLab!) as Map<String,dynamic>;
+      final storedKey = context.persistedEnvironmentKey;
+      expect((persisted['dpi'] as Map).keys.single, storedKey);
+      expect((persisted['dpi'] as Map)[storedKey]['key'], storedKey);
+      expect((persisted['analyses'] as List).single['key'], storedKey);
+      expect(profiles.networkLab, isNot(contains('25002')));
+      expect(vm.networkAnalysis, isNotNull,
+        reason:'The existing same-network analysis should survive key migration');
+    } finally {
+      vm.dispose();
+      await engine.dispose();
+    }
+  });
+
   test('live throughput is sampled while Smart Idle is disabled', () async {
     final engine = TrafficUiEngine();
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(),
