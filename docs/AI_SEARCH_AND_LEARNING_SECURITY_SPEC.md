@@ -295,3 +295,8 @@ The candidate-lab attempt callback now runs only after the native candidate core
 ### Quick-search budget and preflight failure fallback
 
 The 15-second quick-search deadline is shared across the whole attempt sequence. Proxy-only first-win screening is capped at four seconds; this reserves roughly ten seconds for two five-second full-tunnel attempts. The candidate lab's quick DNS timeout is two seconds and its native candidate-core startup is bounded by the remaining screening budget. A candidate-core startup timeout is reported as a local screening failure and returns control to the original AI-ranked tunnel queue; it no longer throws an error that aborts the whole quick search. This is separate from the per-candidate full-tunnel verification, which remains authoritative.
+
+
+### Persisted scope-key privacy correction
+
+Neural scope-model map keys are now SHA-256 tokens of sourceLearningScope rather than raw strings. This prevents mobile operator/SIM codes from being stored directly as map keys. Version-5 stores created by earlier builds may contain raw scope strings; decode migrates them to the same SHA-256 key before the next save, preserving their weights. A regression test verifies that a mobile scope such as MCC/MNC metadata is absent from newly encoded selector data and that a legacy raw key restores into the same local model. This remains pseudonymization, not keyed HMAC or encryption; the application still has an HMAC hardening task.
