@@ -41,6 +41,8 @@ Expand-Archive 'windows-deps/wintun.zip' 'windows-deps/wintun' -Force
 Copy-Item 'windows-deps/wintun/wintun/bin/amd64/wintun.dll' $dest
 Copy-Item 'xray-source/xray.exe' $dest
 Copy-Item 'platform_templates/windows/network.ps1' $dest
+if(!(Test-Path 'platform_templates/windows/QuietVpnWlanApi.dll')){throw 'Compiled WLAN metadata helper missing'}
+Copy-Item 'platform_templates/windows/QuietVpnWlanApi.dll' $dest
 New-Item -ItemType Directory -Force (Join-Path $Bundle 'licenses') | Out-Null
 Copy-Item 'windows-deps/wintun/wintun/LICENSE.txt' (Join-Path $Bundle 'licenses/Wintun.txt')
 Copy-Item 'xray-source/LICENSE' (Join-Path $Bundle 'licenses/Xray.txt')
