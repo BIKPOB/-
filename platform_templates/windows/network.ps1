@@ -91,6 +91,9 @@ public static class QuietVpnWlanApi {
 }
 function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
  if($null -eq $Channel) { return $null }
+ # Windows 11 can use 6 GHz, whose channel numbers overlap 2.4/5 GHz.
+ # Until the API returns center frequency, keep newer systems unscoped rather than misclassifying 6 GHz.
+ if([Environment]::OSVersion.Version.Build -ge 22000) { return $null }
  $c=[int]$Channel
  if($c -ge 1 -and $c -le 13) { return 2407 + (5*$c) }
  if($c -eq 14) { return 2484 }
