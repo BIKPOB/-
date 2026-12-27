@@ -43,7 +43,7 @@ class AdaptiveSelector {
     return result;
   }
   AdaptiveSelector();
-  static const scopeModelLimit = 32;
+  static const scopeModelLimit = 128;
   /// A small global model is retained as a weak prior; local models learn only
   /// from outcomes observed in their durable Wi-Fi/carrier scope.
   NeuralModel model = NeuralModel();
