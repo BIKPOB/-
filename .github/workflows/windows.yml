@@ -28,6 +28,8 @@ jobs:
           cache: true
       - name: Generate Windows runner
         run: python tools/bootstrap.py --platforms windows
+      - name: Test Windows WLAN channel metadata helper
+        run: ./platform_templates/windows/network.ps1 -Operation check
       - name: Analyze and test Flutter
         run: |
           flutter analyze
