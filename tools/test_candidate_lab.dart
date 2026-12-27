@@ -177,12 +177,21 @@ Future<void> raceAndValidation() async {
   check(probe.gstatic==3 && probe.cloudflare==3,'Both HTTPS controls were not raced for every candidate');
   check(results.where((r)=>r.usable).length==2,'A blocked first control hid candidates that pass the second one');
   final broken=VpnServer.fromJson({...fixture(4).toJson(),'profile':'garbage'});
+  final mixedAttempted=<VpnServer>[];
   final mixed=await CandidateLab(Host(),probe:OneControlBlockedProbe()).run(
     [broken,fixture(1),fixture(2)],deep:false,metered:true,target:1000000,
-    routeValid:()async=>true,status:(_){});
+    routeValid:()async=>true,status:(_){},onAttempt:(batch)async{mixedAttempted.addAll(batch);});
   check(mixed.any((r)=>r.server.id=='4' && r.error?.startsWith('Профиль не разобран')==true),
     'Unparsable profile was not rejected before the core start');
   check(mixed.where((r)=>r.usable).length==2,'Unparsable profile vetoed valid peers');
+  check(!mixedAttempted.any((s)=>s.id=='4') && mixedAttempted.length==2,
+    'Unparsable profile was marked attempted and consumed search rotation');
+  final dnsAttempted=<VpnServer>[];
+  final dnsResults=await CandidateLab(FailedDnsHost(),probe:OneControlBlockedProbe()).run(
+    [fixture(5)],deep:false,metered:true,routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{dnsAttempted.addAll(batch);});
+  check(dnsResults.single.error?.startsWith('Разрешение адреса:')==true &&
+    dnsAttempted.isEmpty,'DNS failure consumed search rotation without reaching the core');
 }
 // Node 3 answers at once, node 2 after [midDelay], node 1 fails after a long wait.
 class FirstWinsProbe extends NetworkAnalyzer {
