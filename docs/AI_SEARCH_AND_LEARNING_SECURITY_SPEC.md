@@ -253,3 +253,10 @@ This addendum supersedes any earlier audit statements below where the implementa
 2. **Feature learning now reads and writes the same durable scope.** The view model had written property and endpoint observations under `sourceLearningScope` but scored them under `environmentKey`. This made part of the stored evidence unavailable after reconnect/session changes. Both feature scoring and endpoint recording now use `sourceLearningScope`; direct network/DPI/session diagnostics remain on their stricter environment/session keys.
 3. **Candidate rotation now marks only candidates that reach the probe core.** The candidate lab previously called the attempt callback before profile parsing and DNS resolution. Malformed profiles and transient DNS failures could therefore consume search rotation despite never reaching Xray. The callback now receives only successfully parsed/resolved candidates immediately before core startup, preserving their original queue order despite concurrent DNS resolution. The integration self-test asserts malformed/DNS-failed candidates do not consume rotation.
 4. These are source-level corrections plus deterministic tests. They do not prove operator reachability or real tunnel success. Re-run Android and Windows CI on the exact final commit and perform physical Android/Windows tunnel tests before release.
+
+
+### Retention adjustment (2026-12-27)
+
+- Increased the per-install retained scope budget from 32 to 128 for the neural selector and feature statistics, and increased source-reliability slots from 192 to 4,096. This reduces routine eviction for users with several Wi-Fi networks and mobile-carrier scopes while remaining bounded.
+- Added a regression test that trains 40 distinct Wi-Fi scopes, serializes/restores the selector, and confirms the oldest scope still has a local model.
+- This is not an unlimited archive: after 128 neural/feature scopes or 4,096 source-scope entries, least-recently-used entries can still be pruned. The release notes must state this accurately; a future encrypted export/archive design is still needed if indefinite history is required.
