@@ -191,8 +191,6 @@ class CandidateLab {
           if(live()) await group(servers.sublist(middle));
           return;
         }
-        await onAttempt?.call(servers);
-        if(!live()) return;
         update('Разрешение адресов: ${servers.length} кандидата');
         final entries=<({VpnServer server,String endpoint,int port})>[];
         await Future.wait(servers.map((s) async {
@@ -213,6 +211,12 @@ class CandidateLab {
           } catch(e) {if(live()) record(CandidateResult(s,null,[], 'Разрешение адреса: ${e.runtimeType}'));}
         }));
         if(entries.isEmpty || !live() || !await validRoute()) return;
+        // DNS/profile failures never reached the candidate core and must not
+        // consume search rotation or be marked as attempted. Keep the original
+        // queue order despite asynchronous address resolution.
+        entries.sort((a,b) => servers.indexOf(a.server).compareTo(servers.indexOf(b.server)));
+        await onAttempt?.call(entries.map((entry) => entry.server).toList());
+        if(!live()) return;
         try {
           update('Запуск проверочных прокси: ${entries.length} кандидата');
           await host.startCandidates(jsonEncode(CandidateConfig.build([
