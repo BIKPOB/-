@@ -278,3 +278,15 @@ Findings from the exact source, not the current/latest package documentation:
 5. The DPAPI file is encrypted at rest for the current Windows user, but the plugin adds no separate app-specific entropy or keyed HMAC to the learning identifiers. DPAPI does not fix the unsalted SHA-256 pseudonymization issue in the application data model.
 
 This closes the uncertainty about whether new 3.1.2 writes use DPAPI: source inspection confirms that they do. Remaining validation: inspect the actual installed file path/ACL on Windows 10, test read/write after app upgrade and under a different Windows account, and verify learning reset removes the DPAPI file contents without deleting imported profiles.
+
+
+### Xray upstream issue applicability review (2026-12-27)
+
+- **#7649 (readv/TCP reset):** upstream PR is merged, but the app's pinned Xray commit predates that merge. The targeted Windows readv error patch is kept against the pinned source; a live Windows TCP-reset/reconnect test remains required.
+- **#7656 (Windows RFC 6724 IPv6 preference):** upstream PR was closed without merge. Quiet VPN explicitly supplies the adapter-local synthetic gateway 3fff::1/126 (RFC 9637 documentation prefix) rather than a ULA gateway or no IPv6 gateway. This addresses the PR's no-global-scope-gateway case for the app's current configuration. The PR's optional per-/128 prefix-policy branch for ULA-only gateways is not ported because the app does not configure a ULA gateway. The synthetic documentation prefix must remain local to the VPN adapter and must never be routed as a remote/public destination. Physical dual-stack Windows testing is still mandatory.
+- **#7666 (Burst Observatory metrics):** upstream PR remains open and fixes Xray's burst-observatory timestamps and failed-burst /debug/vars reporting. Quiet VPN currently has no burstObservatory config, no /debug/vars consumer, and no Xray balancer driven by this observer; the app's selection uses its own CandidateLab and verified system-tunnel measurements. Porting the metrics-only patch without adding a consumer would not change Quiet VPN's server selection, so it is intentionally not copied into the pinned engine. If Xray observatory becomes a measurement source later, port the patch and its regression tests together against the then-pinned Xray source.
+- These upstream statuses are not release test results. References: https://github.com/XTLS/Xray-core/pull/7649, https://github.com/XTLS/Xray-core/pull/7656, https://github.com/XTLS/Xray-core/pull/7666.
+
+### Candidate-rotation correction
+
+The candidate-lab attempt callback now runs only after the native candidate core has successfully accepted the validated/resolved configuration. Malformed profiles, DNS failures and local core-start failures do not consume the server's search-rotation slot. The callback batch is sorted back to the original queue order after parallel DNS resolution. Deterministic integration coverage checks each of these cases.
