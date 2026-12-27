@@ -10,3 +10,8 @@ runtime/
 *.key
 __pycache__/
 platform_templates/windows/QuietVpnWlanApi.dll
+
+# Android release signing material must never enter Git.
+android/key.properties
+*.jks
+*.keystore
