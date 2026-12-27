@@ -22,8 +22,9 @@ with zipfile.ZipFile(apk) as archive:
         assert archive.getinfo(native).file_size > 100_000, f'Native engine is unexpectedly small: {native}'
     proxy_catalog = archive.read('assets/flutter_assets/assets/public-proxies.txt').decode('utf-8')
     wireguard_catalog = archive.read('assets/flutter_assets/assets/public-wireguard.txt').decode('utf-8')
-    assert ('vless://' in proxy_catalog or 'ss://' in proxy_catalog), 'Offline proxy catalog has no supported VLESS/SS profiles'
-    assert 'wireguard://' in wireguard_catalog, 'Offline WireGuard catalog has no WG profiles'
+    assert proxy_catalog.count('://') >= 100, 'Offline proxy catalog is unexpectedly small or missing server groups'
+    assert 'vless://' in proxy_catalog and 'ss://' in proxy_catalog, 'Offline proxy catalog must retain both VLESS and Shadowsocks'
+    assert wireguard_catalog.count('wireguard://') >= 50, 'Offline WireGuard catalog is unexpectedly small or missing server groups'
 sdk = Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
 build_tools = sorted((sdk/'build-tools').iterdir(), reverse=True)
 directory = next(p for p in build_tools if (p/'apksigner').is_file() and (p/'aapt').is_file())
