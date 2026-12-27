@@ -861,7 +861,7 @@ class VpnViewModel extends ChangeNotifier {
       }
       // Learned property score in 2% steps, so near-equal scores fall through to later tie-breakers.
       int featureBucket(VpnServer s) => featureCache.putIfAbsent(s.id,
-          () => (_features.score(context.environmentKey, s, rankingTime, favourReality: favourReality) * 50).round());
+          () => (_features.score(context.sourceLearningScope, s, rankingTime, favourReality: favourReality) * 50).round());
       int priority(VpnServer s) => priorityCache.putIfAbsent(s.id, () => priorityRaw(s));
       double experienceOf(VpnServer s) => experienceCache.putIfAbsent(s.id,
           () => _selector.experienceScore(s, context, now:rankingTime));
@@ -1018,7 +1018,7 @@ class VpnViewModel extends ChangeNotifier {
             }
             // Hundreds of address-level observations per search; they teach only the /24 and domain rows.
             if (!context.ambiguous && (state == Reachability.reachable || state == Reachability.unreachable)) {
-              _features.recordEndpoint(context.environmentKey, server, state == Reachability.reachable, stamp);
+              _features.recordEndpoint(context.sourceLearningScope, server, state == Reachability.reachable, stamp);
               learned = true;
             }
           }
