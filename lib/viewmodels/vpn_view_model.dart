@@ -2116,7 +2116,8 @@ class VpnViewModel extends ChangeNotifier {
       // The first quick
       // search still uses local snapshots immediately; completed refreshes are
       // then reused by subsequent searches without waiting on subscription hosts.
-      if (_autoRefreshCatalog && Platform.isWindows && engine is CandidateHost) {
+      if (_autoRefreshCatalog && Platform.isWindows && engine is CandidateHost &&
+          networkContext.metered != true) {
         unawaited(() async {
           try {
             final refreshed = await PublicCatalog.shared.load();
