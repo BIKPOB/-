@@ -75,3 +75,13 @@ Quiet VPN использует локальную адаптивную сист�
 - Windows использует закреплённый flutter_secure_storage_windows 3.1.2. До проверки именно этой версии и ACL нельзя утверждать, что всё хранилище защищено DPAPI или привязано к Windows-пользователю. См. docs/AI_SEARCH_AND_LEARNING_SECURITY_SPEC.md.
 
 **Статус:** описывает текущую реализацию ветки 1.1.1 и её ограничения; не является доказательством полевой эффективности. Для выпуска нужны CI на точном SHA и физические тесты Android/Windows на Wi-Fi, мобильной сети, handover и реальном VPN-трафике.
+
+
+## Primary research references
+
+- Qingyun Wu, Naveen Iyer, Hongning Wang, “Learning Contextual Bandits in a Non-Stationary Environment,” SIGIR 2018. It motivates detecting changes in reward regimes rather than trusting stale server history indefinitely. DOI: https://doi.org/10.1145/3209978.3210051
+- Mingwei Deng, Ville Kyrki, Dominik Baumann, “Transfer Learning in Latent Contextual Bandits with Covariate Shift Through Causal Transportability,” CLeaR 2025, PMLR 275:731–756. It demonstrates the risk of negative transfer when environments differ; the current 15% pooled prior is only a conservative heuristic, not the paper's causal transport algorithm. https://proceedings.mlr.press/v275/deng25a.html
+- Hai Anh Tran et al., “QoE-Based Server Selection for Content Distribution Networks,” IEEE Transactions on Computers, 63(11), 2014, DOI: https://doi.org/10.1109/TC.2013.33. It motivates sequential selection using user-perceived quality rather than fastest/closest/round-robin alone; CDN results are not direct evidence of VPN performance.
+- Koki Horita et al., “A Method for Predicting / Controlling Wireless Network Quality Preserving User Privacy by Federated Learning,” IEICE Transactions on Communications, J107-B(3), 2024. It motivates lightweight privacy-conscious Wi-Fi quality prediction; it is not a VPN endpoint-selection study. https://search.ieice.org/bin/summary.php?abst=j&category=B&id=j107-b_3_190&lang=1&year=2024
+
+These papers support design principles, not a claim that Quiet VPN's current selector has proven performance. The required next step remains chronological offline replay followed by bounded, paired field trials.
