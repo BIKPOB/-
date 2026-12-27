@@ -117,14 +117,16 @@ class CatalogRefreshJob : JobService() {
                 val request = URL(address).openConnection() as HttpsURLConnection
                 connection = request
                 try {
-                    request.connectTimeout = 8000; request.readTimeout = 8000
+                    request.connectTimeout = 6000; request.readTimeout = 6000
                     request.instanceFollowRedirects = false
                     val apiMirror = address.startsWith("https://api.github.com/")
                     if (apiMirror) {
                         request.setRequestProperty("Accept", "application/vnd.github+json")
                         request.setRequestProperty("User-Agent", "QuietVPN-Catalog/1.1")
                     }
-                    val deadline = android.os.SystemClock.elapsedRealtime() + 25000
+                    // Keep the 14-feed background job within JobScheduler's bounded window,
+                    // even when raw, publisher and API mirrors are all unavailable.
+                    val deadline = android.os.SystemClock.elapsedRealtime() + 15000
                     check(request.responseCode == 200)
                     val bytes = ByteArrayOutputStream()
                     request.inputStream.use { input ->
