@@ -164,3 +164,39 @@ These are code-inspection findings, not claims about runtime behaviour:
 5. Replace persisted profile/property identifiers with keyed pseudonyms and verify Android/Windows protected-storage implementations.
 6. Add deletion tests for individual observations and full reset, including restart and pending-write races.
 7. Run Android and Windows CI, then bounded real-network trials. Do not label 1.1.1 complete before artifacts and device tests pass.
+
+
+## Re-audit of implementation on 2026-12-27
+
+This addendum supersedes any earlier audit statements below where the implementation has since changed. Findings are based on the branch source at commit 59ff310e76319ab5b37bc3b2463d366244490766; they are code-inspection results, not physical-device validation.
+
+### Findings corrected by subsequent implementation
+
+1. **Scoped neural models now exist.** `AdaptiveSelector` maintains `scopeModels` keyed by `NetworkContext.sourceLearningScope`. Wi-Fi scopes include the installation-local history fingerprint and band; mobile scopes include carrier, SIM and roaming, with unknown operators session-isolated. Each contextual observation now also updates the shared neural prior slowly (one step at rate 0.02); its contribution in scoring is capped at 15%, while the scope model remains the primary learned model. This corrects the earlier statement that there is only one shared model. It is still a heuristic hierarchical model, not a validated contextual bandit.
+2. **Source reliability is no longer pooled into one Wi-Fi bucket.** Current keys use `sourceLearningScope`; old version-1 pooled Wi-Fi evidence is retained only as a 15%-weighted warm-start prior and does not count as local exposure. Mobile source reliability remains separated by carrier/SIM/roaming.
+3. **Candidate ordering now preserves AI-ranked protocol priority while spreading distinct endpoints first.** Alternate profiles for the same protocol+host+port are retained and tried after first representatives; no profiles are deleted by this ordering change.
+4. **Recovery health sweeps now use six-candidate batches** and stop after the first batch with verified HTTPS results. One Android PR-triggered run failed the regression assertion `Recovery kept probing after successful batch`; a rerun of that exact job on the same commit passed. Treat this as a flaky/unexplained test observation, not proof that the behavior is perfectly deterministic. Keep the regression test and capture batch/result counts if it recurs.
+
+### Remaining scope and retention caveats
+
+- `sourceLearningScope` is a distinct source/model scope, but `environmentKey` still combines network attributes with `historyKey ?? session` and is used by speed forecasts and several history/recovery records. When a stable `historyKey` is unavailable, the source/model scope also falls back to the session identifier. Therefore the design goal of a fully explicit durable `learningScopeKey` versus transient `sessionKey` is only partially implemented; verify every platform's history-key availability and route-change semantics.
+- Adaptive neural models and feature statistics retain at most 32 scopes. This is bounded LRU retention, not a permanent archive. A new network scope beyond the limit can evict an older one. This remains a product decision/blocker against the requirement to preserve long-term learning; do not silently clear the store or describe this as unlimited retention.
+- The shared prior receives all contextual labels, but its scoring weight is capped at 15%. That reduces but does not eliminate negative transfer. Evaluate it against a no-transfer baseline using chronological replay and per-scope calibration before tuning the weight.
+- There is still no explicit CUSUM/change detector. Time decay and current-session checks are not equivalent to detecting and localizing a network-regime shift.
+
+### Privacy and reset status
+
+- Feature-stat labels are currently stored as plain SHA-256 fingerprints with a retained feature-type prefix. Profile identifiers also use unsalted SHA-256. These are pseudonyms, not encryption or keyed HMAC; low-entropy values may be dictionary-tested. A per-install secret-backed HMAC remains a hardening task.
+- Learning data is stored through `FlutterSecureStorage`, but the actual Windows storage backend and its protection/failure semantics have not yet been verified. Do not claim DPAPI-backed protection until that is inspected and tested.
+- The full reset path coordinates pending timers/writes and clears the four learning stores plus in-memory selector, feature, protocol-health and search state while retaining user preferences. This is stronger than the earlier partial-reset finding. Still required: restart/read-back tests on Android and Windows, and an inventory confirming no derived cache or pending writer survives. There is no separate “forget one observation and recompute” workflow.
+- Inspection of the learning pipeline found local persistence and no obvious training upload, but this is not a product-wide proof that no diagnostics or other networking path can transmit related data.
+
+### CI evidence and release gate (2026-12-27)
+
+- Exact branch head: `59ff310e76319ab5b37bc3b2463d366244490766`.
+- Android push workflow run `52073527496` passed and produced `quiet-vpn-android-apk` (artifact `17960789653`, 54,116,506 bytes).
+- Windows push workflow run `52073527474` passed and produced `quiet-vpn-windows-installer` (artifact `17962300405`, 48,481,383 bytes).
+- Android PR workflow run `52073532442` initially failed only in the recovery batch regression assertion; rerun job `161022861563` passed on the same commit. The independent pass does not erase the first failure; keep this behavior under observation.
+- These are Actions artifacts, not a published GitHub Release. CI does not validate real operator paths, physical tunnel stability, Windows IPv6 route policy, TCP reset recovery on a live socket, Smart Idle handover, or real traffic counters.
+- AmneziaWG native compilation was skipped on the latest Android workflow because a cached build was used; independently verify the packaged engine/version and perform a fresh native build before claiming a clean native rebuild.
+- No APK publication or PR merge should occur until physical Android and Windows tests, learning persistence/read-back, and the remaining Xray/runtime checks are completed.
