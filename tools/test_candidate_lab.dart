@@ -186,6 +186,14 @@ Future<void> raceAndValidation() async {
   check(mixed.where((r)=>r.usable).length==2,'Unparsable profile vetoed valid peers');
   check(!mixedAttempted.any((s)=>s.id=='4') && mixedAttempted.length==2,
     'Unparsable profile was marked attempted and consumed search rotation');
+  final startHost=Host()..badFirst=true;
+  final started=<String>[];
+  await CandidateLab(startHost,probe:Probe(startHost)).run(
+    [fixture(1),fixture(2),fixture(3)],deep:false,metered:true,target:1000000,
+    routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{started.addAll(batch.map((s)=>s.id));});
+  check(started.join(',')=='2,3',
+    'Local candidate-core startup failure consumed server rotation');
   final dnsAttempted=<VpnServer>[];
   final dnsResults=await CandidateLab(FailedDnsHost(),probe:OneControlBlockedProbe()).run(
     [fixture(5)],deep:false,metered:true,routeValid:()async=>true,status:(_){},
