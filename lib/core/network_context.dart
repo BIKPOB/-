@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as crypto;
 
 /// A transient snapshot. Android's link estimates are not measured VPN speed.
 class NetworkContext {
@@ -36,7 +36,7 @@ class NetworkContext {
   static String persistedKey(String value) =>
       RegExp(r'^[0-9a-f]{64}$').hasMatch(value)
           ? value
-          : sha256.convert(utf8.encode(value)).toString();
+          : crypto.sha256.convert(utf8.encode(value)).toString();
   String get persistedEnvironmentKey => persistedKey(environmentKey);
 
   /// Scope for source-level learning: Wi-Fi is isolated by its installation-local
