@@ -92,8 +92,12 @@ class SourceReliability {
     final result = SourceReliability();
     if (data is! Map || data['version'] != 1 || data['stats'] is! Map) { return result; }
     final input = data['stats'] as Map;
-    if (input.length > maxSources) { return result; }
-    for (final entry in input.entries) {
+    // Preserve the most recently touched LRU entries if a newer build raises
+    // the retention cap or encounters a larger legacy store; never discard all
+    // valid learning merely because the serialized map is oversized.
+    final entries = input.entries.toList();
+    final start = entries.length > maxSources ? entries.length - maxSources : 0;
+    for (final entry in entries.skip(start)) {
       if (entry.key is! String || (entry.key as String).length != 64 ||
           entry.value is! List || (entry.value as List).length != 3) { continue; }
       try {
