@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 & "$PSScriptRoot/test_network.ps1"
 $engines=Join-Path (Resolve-Path $Bundle) 'engines'
 $probe=Join-Path $engines 'network.ps1'
+if(!(Test-Path (Join-Path $engines 'QuietVpnWlanApi.dll'))){throw 'Compiled WLAN metadata helper missing from installer bundle'}
 & $probe -Operation check
 & $probe -Operation network
 $config=Join-Path $env:RUNNER_TEMP 'quiet-xray-smoke.json'
