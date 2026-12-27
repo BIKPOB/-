@@ -6,6 +6,20 @@ import 'package:quiet_vpn/core/network_context.dart';
 const server = VpnServer(id: 'test', name: 'test', country: '', countryCode: '', host: 'example.com',
   port: 443, transport: 'tcp', profile: 'secret-profile', source: 'test', protocol: 'vless');
 void main() {
+  test('network-scoped neural models survive more than the former 32-scope cap', () {
+    final selector = AdaptiveSelector();
+    for (var i = 0; i < 40; i++) {
+      final context = NetworkContext(type:'wifi', session:'session-$i',
+        historyKey:'router-$i', wifiMhz:2412);
+      selector.observe(server, 'wifi', 50, success:true, context:context);
+    }
+    expect(selector.scopeModels.length, 40);
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.scopeModels.length, 40);
+    final first = NetworkContext(type:'wifi', session:'reconnected',
+      historyKey:'router-0', wifiMhz:2412);
+    expect(restored.scopeModelConfidence(first), greaterThan(0));
+  });
   test('network-limited outcome preserves proven history and source estimate', () {
     final model=AdaptiveSelector();
     const network=NetworkContext(type:'mobile',session:'lte');
