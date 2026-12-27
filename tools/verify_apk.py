@@ -1,5 +1,6 @@
 """Validate the APK structure, Android metadata and cryptographic signature."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -30,6 +31,14 @@ build_tools = sorted((sdk/'build-tools').iterdir(), reverse=True)
 directory = next(p for p in build_tools if (p/'apksigner').is_file() and (p/'aapt').is_file())
 signature = subprocess.check_output([str(directory/'apksigner'), 'verify', '--verbose', '--print-certs', str(apk)], text=True)
 metadata = subprocess.check_output([str(directory/'aapt'), 'dump', 'badging', str(apk)], text=True)
+if os.environ.get('REQUIRE_RELEASE_SIGNING', '').lower() == 'true':
+    assert 'CN=Android Debug' not in signature, 'Production APK must not use the Android debug certificate.'
+    expected = os.environ.get('QUIET_VPN_EXPECTED_CERT_SHA256', '').replace(':', '').strip().lower()
+    assert re.fullmatch(r'[0-9a-f]{64}', expected), 'Set repository Actions variable QUIET_VPN_CERT_SHA256 to the publisher certificate SHA-256.'
+    match = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F:]+)', signature)
+    assert match, 'Could not read the APK signer SHA-256 fingerprint.'
+    actual = match.group(1).replace(':', '').lower()
+    assert actual == expected, f'APK signer fingerprint mismatch: expected {expected}, got {actual}'
 assert "package: name='app.quietvpn.quiet_vpn'" in metadata
 assert "versionCode='80'" in metadata and "versionName='1.1.1'" in metadata
 assert "sdkVersion:'26'" in metadata
