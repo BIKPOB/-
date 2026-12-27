@@ -260,3 +260,21 @@ This addendum supersedes any earlier audit statements below where the implementa
 - Increased the per-install retained scope budget from 32 to 128 for the neural selector and feature statistics, and increased source-reliability slots from 192 to 4,096. This reduces routine eviction for users with several Wi-Fi networks and mobile-carrier scopes while remaining bounded.
 - Added a regression test that trains 40 distinct Wi-Fi scopes, serializes/restores the selector, and confirms the oldest scope still has a local model.
 - This is not an unlimited archive: after 128 neural/feature scopes or 4,096 source-scope entries, least-recently-used entries can still be pruned. The release notes must state this accurately; a future encrypted export/archive design is still needed if indefinite history is required.
+
+
+### Exact Windows secure-storage source audit (2026-12-27)
+
+The locked dependency is flutter_secure_storage_windows 3.1.2. The corresponding upstream flutter_secure_storage v9.2.4 tag declares that Windows dependency and exposes its exact source:
+
+- Dart implementation: https://github.com/juliansteenbakker/flutter_secure_storage/blob/v9.2.4/flutter_secure_storage_windows/lib/src/flutter_secure_storage_windows_ffi.dart
+- Legacy native implementation: https://github.com/juliansteenbakker/flutter_secure_storage/blob/v9.2.4/flutter_secure_storage_windows/windows/flutter_secure_storage_windows_plugin.cpp
+
+Findings from the exact source, not the current/latest package documentation:
+
+1. New/default storage uses DpapiJsonFileMapStorage. It serializes the key/value map to flutter_secure_storage.dat under path_provider's application-support directory.
+2. The file payload is protected/unprotected with Windows CryptProtectData / CryptUnprotectData. The call passes dwFlags=0, no optional entropy and no prompt structure. It does not set CRYPTPROTECT_LOCAL_MACHINE, so this is the normal DPAPI user scope, not machine-scope encryption.
+3. The plugin does not explicitly set a custom file ACL in this path; file and parent-directory access therefore rely on the Windows defaults/inherited ACLs of the application-support directory. A physical ACL inspection remains necessary before making a strict filesystem-access claim.
+4. The C++ Credential Manager implementation remains as a backward-compatibility reader/writer. The Dart adapter defaults useBackwardCompatibility to true, migrates legacy values into the DPAPI file and removes old entries. The old native path creates a 16-byte AES key in Credential Manager with CRED_PERSIST_LOCAL_MACHINE; this is migration compatibility, not the normal new-write path.
+5. The DPAPI file is encrypted at rest for the current Windows user, but the plugin adds no separate app-specific entropy or keyed HMAC to the learning identifiers. DPAPI does not fix the unsalted SHA-256 pseudonymization issue in the application data model.
+
+This closes the uncertainty about whether new 3.1.2 writes use DPAPI: source inspection confirms that they do. Remaining validation: inspect the actual installed file path/ACL on Windows 10, test read/write after app upgrade and under a different Windows account, and verify learning reset removes the DPAPI file contents without deleting imported profiles.
