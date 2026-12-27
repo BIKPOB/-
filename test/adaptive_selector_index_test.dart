@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/core/adaptive_selector.dart';
 import 'package:quiet_vpn/core/models.dart';
@@ -20,24 +22,29 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
         return false;
       }
   }
+  final scopeId = sha256.convert(utf8.encode(c.sourceLearningScope)).toString();
   for (final row in m.journal.reversed) {
     if (row['profile'] != same && row['profileId'] != id) continue;
     final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
     if (stamp == null) continue;
     final age = clock.difference(stamp.toUtc());
     if (age.isNegative || age >= const Duration(days: 7)) continue;
-    if (row['profile'] == same &&
+    final exact = row['profile'] == same;
+    final sameScope = row['scopeId'] == scopeId || (row['scopeId'] == null && exact);
+    if (sameScope &&
         (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
         age < const Duration(minutes: 10)) {
       return false;
     }
-    if (row['outcome'] == 'verified' || row['outcome'] == 'usable') { return true; }
+    if (sameScope && (row['outcome'] == 'verified' || row['outcome'] == 'usable')) { return true; }
   }
   for (final proof in m.proven[id] ?? const <Map<String, dynamic>>[]) {
     final stamp = DateTime.tryParse(proof['time']?.toString() ?? '');
     if (stamp == null) continue;
     final age = clock.difference(stamp.toUtc());
-    if (!age.isNegative && age < const Duration(days: 7)) { return true; }
+    final sameScope = proof['scopeId'] == scopeId ||
+        (proof['scopeId'] == null && proof['networkKey'] == same);
+    if (!age.isNegative && age < const Duration(days: 7) && sameScope) { return true; }
   }
   return false;
 }
