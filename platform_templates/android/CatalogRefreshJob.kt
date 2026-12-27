@@ -38,10 +38,36 @@ object CatalogCache {
         "Splate · VLESS" to "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/only_vless.txt",
         "Splate · mobile whitelist" to "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/whitelist.txt"
     )
-    fun addresses(original: String): List<String> =
-        if (original.startsWith("https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/"))
-            listOf(original.replace("raw.githubusercontent.com", "raw.githack.com"), original)
-        else listOf(original)
+    fun githubApiMirror(original: String): String? {
+        val uri = try { java.net.URI(original) } catch (_: Exception) { return null }
+        if (uri.scheme != "https" || uri.host != "raw.githubusercontent.com" ||
+            uri.rawQuery != null || uri.rawFragment != null) return null
+        val parts = uri.path.trim('/').split('/')
+        if (parts.size < 4) return null
+        val owner = parts[0]
+        val repository = parts[1]
+        val branch: String
+        val file: List<String>
+        if (parts.size >= 6 && parts[2] == "refs" &&
+            (parts[3] == "heads" || parts[3] == "tags")) {
+            branch = parts[4]
+            file = parts.drop(5)
+        } else {
+            branch = parts[2]
+            file = parts.drop(3)
+        }
+        if (owner.isBlank() || repository.isBlank() || branch.isBlank() || file.isEmpty()) return null
+        val path = file.joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val ref = java.net.URLEncoder.encode(branch, "UTF-8")
+        return "https://api.github.com/repos/$owner/$repository/contents/$path?ref=$ref"
+    }
+    fun addresses(original: String): List<String> {
+        val publisherMirrors =
+            if (original.startsWith("https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/"))
+                listOf(original.replace("raw.githubusercontent.com", "raw.githack.com"), original)
+            else listOf(original)
+        return (publisherMirrors + listOfNotNull(githubApiMirror(original))).distinct()
+    }
     private fun cache(context: Context, source: String, validated: Boolean): AtomicFile {
         val index = sources.keys.indexOf(source)
         require(index >= 0)
@@ -93,6 +119,11 @@ class CatalogRefreshJob : JobService() {
                 try {
                     request.connectTimeout = 8000; request.readTimeout = 8000
                     request.instanceFollowRedirects = false
+                    val apiMirror = address.startsWith("https://api.github.com/")
+                    if (apiMirror) {
+                        request.setRequestProperty("Accept", "application/vnd.github+json")
+                        request.setRequestProperty("User-Agent", "QuietVPN-Catalog/1.1")
+                    }
                     val deadline = android.os.SystemClock.elapsedRealtime() + 25000
                     check(request.responseCode == 200)
                     val bytes = ByteArrayOutputStream()
@@ -102,13 +133,22 @@ class CatalogRefreshJob : JobService() {
                             check(!stopped.get() && android.os.SystemClock.elapsedRealtime() < deadline)
                             val count = input.read(buffer)
                             if (count < 0) break
-                            check(bytes.size() + count <= CatalogCache.MAX_BYTES)
+                            // Contents API base64 expands the file by about one third.
+                            check(bytes.size() + count <= CatalogCache.MAX_BYTES * 2)
                             bytes.write(buffer, 0, count)
                         }
                     }
                     check(!stopped.get())
+                    // The GitHub Contents API returns JSON/base64; raw mirrors return the file.
+                    val text = if (apiMirror) {
+                        val response = JSONObject(bytes.toString("UTF-8"))
+                        check(response.optString("encoding") == "base64")
+                        val encoded = response.optString("content").replace(Regex("\\s"), "")
+                        val decoded = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                        String(decoded, Charsets.UTF_8)
+                    } else bytes.toString("UTF-8")
+                    check(text.toByteArray(Charsets.UTF_8).size in 1..CatalogCache.MAX_BYTES)
                     // Candidate is parsed and validated in Dart before display/use.
-                    val text = bytes.toString("UTF-8")
                     if (source.startsWith("igareck")) check(text.lineSequence().any {
                         it.startsWith("vless://") || it.startsWith("ss://")
                     })
