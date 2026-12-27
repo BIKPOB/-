@@ -41,6 +41,62 @@ switch ($Operation) {
   }
   Set-Acl -LiteralPath $Path -AclObject $acl
  }
+function Get-WifiChannel([Guid]$InterfaceGuid) {
+ try {
+  if(!('QuietVpnWlanApi' -as [type])) {
+   Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class QuietVpnWlanApi {
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+ private struct InterfaceInfo {
+  public Guid InterfaceGuid;
+  [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string Description;
+  public int State;
+ }
+ [DllImport("wlanapi.dll")] private static extern uint WlanOpenHandle(uint version, IntPtr reserved, out uint negotiated, out IntPtr handle);
+ [DllImport("wlanapi.dll")] private static extern uint WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);
+ [DllImport("wlanapi.dll")] private static extern uint WlanQueryInterface(IntPtr handle, ref Guid guid, int opcode, IntPtr reserved, out uint size, out IntPtr data, IntPtr valueType);
+ [DllImport("wlanapi.dll")] private static extern void WlanFreeMemory(IntPtr memory);
+ [DllImport("wlanapi.dll")] private static extern uint WlanCloseHandle(IntPtr handle, IntPtr reserved);
+ public static uint? GetChannel(Guid target) {
+  IntPtr handle=IntPtr.Zero, list=IntPtr.Zero, data=IntPtr.Zero;
+  uint negotiated=0;
+  try {
+   if(WlanOpenHandle(2, IntPtr.Zero, out negotiated, out handle)!=0) return null;
+   if(WlanEnumInterfaces(handle, IntPtr.Zero, out list)!=0 || list==IntPtr.Zero) return null;
+   int count=Marshal.ReadInt32(list);
+   int stride=Marshal.SizeOf(typeof(InterfaceInfo));
+   for(int i=0;i<count;i++) {
+    var info=(InterfaceInfo)Marshal.PtrToStructure(IntPtr.Add(list,8+i*stride),typeof(InterfaceInfo));
+    if(info.InterfaceGuid!=target) continue;
+    uint size;
+    // wlan_intf_opcode_channel_number = 8; result is a ULONG.
+    if(WlanQueryInterface(handle,ref target,8,IntPtr.Zero,out size,out data,IntPtr.Zero)!=0 || data==IntPtr.Zero) return null;
+    return unchecked((uint)Marshal.ReadInt32(data));
+   }
+  } catch { return null; }
+  finally {
+   if(data!=IntPtr.Zero) WlanFreeMemory(data);
+   if(list!=IntPtr.Zero) WlanFreeMemory(list);
+   if(handle!=IntPtr.Zero) WlanCloseHandle(handle,IntPtr.Zero);
+  }
+  return null;
+ }
+}
+'@ -ErrorAction Stop | Out-Null
+  }
+  return [QuietVpnWlanApi]::GetChannel($InterfaceGuid)
+ } catch { return $null }
+}
+function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
+ if($null -eq $Channel) { return $null }
+ $c=[int]$Channel
+ if($c -ge 1 -and $c -le 13) { return 2407 + (5*$c) }
+ if($c -eq 14) { return 2484 }
+ if($c -ge 32 -and $c -le 177) { return 5000 + (5*$c) }
+ return $null
+}
  'network' {
   $physical=@(Get-NetAdapter -Physical | Where-Object Status -eq 'Up')
   $routes=@(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceIndex -in $physical.ifIndex } | Sort-Object { Get-CombinedMetric $_ })
@@ -60,9 +116,10 @@ switch ($Operation) {
   $disabled=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters' -Name DisabledComponents -ErrorAction SilentlyContinue).DisabledComponents
   $ipv6=($binding.Enabled -eq $true -and (($disabled -band 255) -ne 255))
   $forwarding=@(Get-NetIPInterface -InterfaceIndex $a.ifIndex -ErrorAction Stop | Where-Object Forwarding -eq Enabled).Count -gt 0
+  $wifiMhz=if($type -eq 'wifi'){Get-WifiCenterFrequency (Get-WifiChannel ([guid]$a.InterfaceGuid))}else{$null}
   $linkMbps=[int]([double]$a.ReceiveLinkSpeed / 1000000)
   if($linkMbps -le 0){$linkMbps=$null}
-  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
+  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;wifiMhz=$wifiMhz;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
  }
  'tunnel' {
   $a=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
