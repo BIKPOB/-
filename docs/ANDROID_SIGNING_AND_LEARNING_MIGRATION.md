@@ -1,6 +1,6 @@
 # Android signing continuity and AI-learning migration
 
-Status: design decision, not yet implemented. Do not publish a build that requires uninstalling the installed app until its learning data has a verified migration path.
+Status: permanent-signing wiring is now implemented on the working branch and awaiting CI validation plus owner-generated key/secrets. The encrypted learning archive remains a design only; do not publish a build that requires uninstalling the installed app until its learning data has a verified migration path.
 
 ## Decision
 
@@ -39,8 +39,15 @@ Do not imply that installing a second app with a different package name can read
 
 ## Permanent release signing
 
-- Configure four protected repository secrets consumed by the existing signing workflow: base64-encoded keystore, keystore password, key alias and key password.
-- Verify the signing certificate SHA-256 from the produced APK against a documented expected fingerprint.
+Generate the key once on a trusted local computer; do not send the private keystore or passwords in chat and do not commit them:
+
+```powershell
+keytool -genkeypair -v -keystore quiet-vpn-release.jks -storetype JKS -keyalg RSA -keysize 4096 -validity 10000 -alias quiet-vpn
+keytool -list -v -keystore quiet-vpn-release.jks -alias quiet-vpn
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\\quiet-vpn-release.jks))) | Set-Clipboard
+```
+
+Record the certificate SHA-256 fingerprint from `keytool -list -v`. Configure these protected repository Actions secrets: `QUIET_VPN_KEYSTORE_BASE64` (Base64 file), `QUIET_VPN_KEYSTORE_PASSWORD`, `QUIET_VPN_KEY_ALIAS`, and `QUIET_VPN_KEY_PASSWORD`. Configure repository Actions variable `QUIET_VPN_CERT_SHA256` with the certificate fingerprint (hex, colons optional). The workflow injects the keystore only into a production runner; PR builds remain debug-signed and are not distributable. The APK verifier rejects a debug signer and rejects any fingerprint that differs from the pinned variable.
 - Add a CI gate that fails if a release APK is signed with the debug certificate or if the fingerprint changes unexpectedly.
 - Keep the keystore offline in a second secure backup under owner control. Never put it in Actions artifacts, build logs, or repository history.
 - Increase versionCode for the next release; the existing public v1.1.1/build 80 tag must not be overwritten.
