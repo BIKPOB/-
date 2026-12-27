@@ -31,7 +31,7 @@ directory = next(p for p in build_tools if (p/'apksigner').is_file() and (p/'aap
 signature = subprocess.check_output([str(directory/'apksigner'), 'verify', '--verbose', '--print-certs', str(apk)], text=True)
 metadata = subprocess.check_output([str(directory/'aapt'), 'dump', 'badging', str(apk)], text=True)
 assert "package: name='app.quietvpn.quiet_vpn'" in metadata
-assert "versionCode:'80'" in metadata and "versionName:'1.1.1'" in metadata
+assert "versionCode='80'" in metadata and "versionName='1.1.1'" in metadata
 assert "sdkVersion:'26'" in metadata
 (apk.parent/'APK_VALIDATION.txt').write_text(signature + '\n' + metadata)
 print('APK archive, both native engines/ABIs, offline catalogs, package ID, minimum SDK and signature validated.')
