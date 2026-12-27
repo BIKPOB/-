@@ -55,7 +55,8 @@ Record the certificate SHA-256 fingerprint from `keytool -list -v`. Configure th
 ## Release gate
 
 No public Android release until:
-- signing continuity for the currently installed app is resolved or the user explicitly approves a data-reset migration;
-- archive export/import is implemented and tested;
-- stable release signing is verified from the built APK;
-- real-device restore has been tested without losing learned scopes or imported configuration.
+- the user-approved clean-install migration is clearly documented, including possible loss of old local learning data, imported profiles and saved credentials;
+- stable release signing is verified from the built APK against the pinned certificate fingerprint;
+- real-device install, tunnel, reconnect, traffic-counter and post-restart persistence checks pass.
+
+Encrypted learning archive export/import remains a follow-up portability and disaster-recovery feature; it is not a blocker for the explicitly accepted one-time clean install.
