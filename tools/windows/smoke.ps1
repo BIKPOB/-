@@ -30,8 +30,13 @@ try {
  }
  if(!$ready){throw 'Xray TUN interface/routes not ready'}
  $env:QUIET_TUNNEL_ADDRESS=$info.address
+ $beforeCounters=(& $probe -Operation tunnel -Alias QuietVPN-Xray | ConvertFrom-Json)
  dart run tools/windows/live_probe.dart
  if($LASTEXITCODE -ne 0){throw 'Bound DNS/HTTPS probe test failed'}
+ $afterCounters=(& $probe -Operation tunnel -Alias QuietVPN-Xray | ConvertFrom-Json)
+ if(($afterCounters.received -le $beforeCounters.received) -and ($afterCounters.sent -le $beforeCounters.sent)){
+  throw 'VPN adapter byte counters did not increase during bound HTTPS/download traffic'
+ }
 } finally {
  if($p -and !$p.HasExited){Stop-Process -Id $p.Id -Force; $p.WaitForExit()}
  & $probe -Operation cleanup
