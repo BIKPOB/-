@@ -15,9 +15,11 @@ class CatalogCacheTest {
     @Test fun publisherMirrorKeepsOriginalAsFallback() {
         val original = CatalogCache.sources.getValue("igareck RU VLESS")
         assertEquals(listOf(original.replace("raw.githubusercontent.com", "raw.githack.com"), original),
-            CatalogCache.addresses(original))
+            CatalogCache.addresses(original).take(2))
+        assertTrue(CatalogCache.addresses(original).last().startsWith("https://api.github.com/"))
         val other = CatalogCache.sources.getValue("NiREvil/vless")
-        assertEquals(listOf(other), CatalogCache.addresses(other))
+        assertEquals(other, CatalogCache.addresses(other).first())
+        assertTrue(CatalogCache.addresses(other).last().startsWith("https://api.github.com/"))
     }
     @Test fun publisherMirrorsIncludeGitHubContentsApiFallback() {
         val igareck = CatalogCache.sources.getValue("igareck RU Mobile whitelist")
