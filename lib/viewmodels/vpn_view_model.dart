@@ -10,7 +10,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -870,8 +870,8 @@ class VpnViewModel extends ChangeNotifier {
         'Группы источников: ${sourceGroupCounts.entries.map((entry) => '${entry.key}: ${entry.value}').join('; ')}');
       final rotationData = Map<String,dynamic>.from((_labStorage['rotation'] as Map?) ?? {});
       final rotation = SearchRotation(rotationData);
-      final rotationNetwork = sha256.convert(utf8.encode(context.environmentKey)).toString();
-      String rotationKey(VpnServer s) => sha256.convert(utf8.encode(ConnectionStrategy.profileKey(s))).toString();
+      final rotationNetwork = crypto.sha256.convert(utf8.encode(context.environmentKey)).toString();
+      String rotationKey(VpnServer s) => crypto.sha256.convert(utf8.encode(ConnectionStrategy.profileKey(s))).toString();
       List<VpnServer> rotate(List<VpnServer> servers) => rotation.order(
         servers, rotationNetwork, rotationKey, DateTime.now());
       Future<void> attempted(List<VpnServer> servers) async {
@@ -1024,7 +1024,7 @@ class VpnViewModel extends ChangeNotifier {
         final picked = <VpnServer>[];
         for (final server in sequence) {
           if (picked.length >= wideCap) break;
-          if (!hosts.add(sha256.convert(utf8.encode(server.profile)).toString())) continue;
+          if (!hosts.add(crypto.sha256.convert(utf8.encode(server.profile)).toString())) continue;
           if (!limiter.tryAdd(server)) continue;
           picked.add(server);
         }
@@ -2379,7 +2379,7 @@ class VpnViewModel extends ChangeNotifier {
   }
   Future<void> importProfile(String text, String name, String region, {bool updateFilter = true}) async {
     final parsed = ProfilePolicy.parse(text);
-    final id = 'local-${sha256.convert(utf8.encode(parsed.text)).toString().substring(0, 24)}';
+    final id = 'local-${crypto.sha256.convert(utf8.encode(parsed.text)).toString().substring(0, 24)}';
     final server = VpnServer(id: id, name: name, country: region.isEmpty ? 'Мои профили' : region,
       countryCode: '--', host: parsed.host, port: parsed.port, transport: parsed.transport,
       profile: parsed.text, source: 'Импорт', protocol: parsed.protocol);
