@@ -200,3 +200,12 @@ This addendum supersedes any earlier audit statements below where the implementa
 - These are Actions artifacts, not a published GitHub Release. CI does not validate real operator paths, physical tunnel stability, Windows IPv6 route policy, TCP reset recovery on a live socket, Smart Idle handover, or real traffic counters.
 - AmneziaWG native compilation was skipped on the latest Android workflow because a cached build was used; independently verify the packaged engine/version and perform a fresh native build before claiming a clean native rebuild.
 - No APK publication or PR merge should occur until physical Android and Windows tests, learning persistence/read-back, and the remaining Xray/runtime checks are completed.
+
+
+### Platform parity finding: Windows Wi-Fi band metadata
+
+- Android `NetworkSnapshot` supplies `wifiMhz` from the selected `WifiInfo`; `NetworkContext.wifiBand` maps this to 2.4 / 5 / 6 GHz. Its `historyKey` is a per-install salted hash of the Wi-Fi network ID and a link fingerprint (gateway, IPv4 DNS and prefix), with no SSID/MAC persistence.
+- Windows `platform_templates/windows/network.ps1` currently returns the physical adapter type and a SHA-256 hash of adapter GUID + connection-profile name as `session`, but does not return `wifiMhz` or an equivalent band value. Therefore Windows Wi-Fi scopes currently resolve to band 0 and cannot distinguish 2.4 GHz from 5 GHz on the same saved profile.
+- Windows does have a repeatable profile-level scope, but it is not the same identity design as Android's per-install salted fingerprint. The raw profile name is not returned to Dart or persisted in the learning record; however, the unsalted local hash is not a keyed pseudonym.
+- This is a confirmed cross-platform parity gap. Do not describe Wi-Fi band-specific learning as complete on Windows until the active interface's band is obtained robustly (without parsing localized display labels or persisting SSID/BSSID) and covered by tests. If the band cannot be determined, keep the scope explicitly unknown rather than guessing from link speed.
+- The Windows tunnel counter path uses `Get-NetAdapterStatistics` on the selected VPN adapter and reports cumulative `ReceivedBytes` / `SentBytes`. The Android Xray path consumes native traffic events and the WireGuard path reads native counters. The common rate calculation has unit coverage, but actual adapter/engine counter correctness still needs live upload/download verification on both platforms.
