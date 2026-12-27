@@ -7,7 +7,7 @@ $config=Join-Path $env:RUNNER_TEMP 'reserve-blackhole.json'
 @{
  log=@{loglevel='warning'}
  inbounds=@(@{tag='tun';protocol='tun';settings=@{
-  name='QuietVPN-Xray';mtu=1280;gateway=@('172.29.211.1/30','fd7a:115c:a1e0::1/126')
+  name='QuietVPN-Xray';mtu=1280;gateway=@('172.29.211.1/30','3fff::1/126')
   dns=@('1.1.1.1');autoSystemRoutingTable=@('0.0.0.0/0','::/0');autoOutboundsInterface='auto'
  }})
  outbounds=@(@{protocol='blackhole';settings=@{}})
