@@ -51,6 +51,12 @@ function Get-WifiChannel([Guid]$InterfaceGuid) {
   return [QuietVpnWlanApi]::GetChannel($InterfaceGuid)
  } catch { return $null }
 }
+function Get-NetworkFingerprint([string]$AdapterGuid,[string]$ProfileName,[string]$Gateway,[string]$Dns,[string]$Prefix) {
+ $identity="adapter=$AdapterGuid|profile=$ProfileName|gw=$Gateway|dns=$Dns|prefix=$Prefix"
+ $hash=[System.Security.Cryptography.SHA256]::Create()
+ try { return ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-','') }
+ finally { $hash.Dispose() }
+}
 function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
  if($null -eq $Channel) { return $null }
  # Windows 11 can use 6 GHz, whose channel numbers overlap 2.4/5 GHz.
@@ -65,6 +71,10 @@ function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
  'check' {
   # Exercise the native WLAN API binding without requiring a Wi-Fi adapter on CI.
   $null=Get-WifiChannel ([guid]::Empty)
+  $same=Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24'
+  if($same -ne (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24')){throw 'Network fingerprint is not stable'}
+  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '198.51.100.1' '192.0.2.53' '4:24')){throw 'Different gateways shared a network fingerprint'}
+  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.54' '4:24')){throw 'Different DNS networks shared a fingerprint'}
   $cases=@(
    @{channel=1;expected=2412}, @{channel=6;expected=2437},
    @{channel=11;expected=2462}, @{channel=14;expected=2484},
@@ -88,11 +98,20 @@ function Get-WifiCenterFrequency([Nullable[uint32]]$Channel) {
   if(!$a){ @{type='offline';session=''} | ConvertTo-Json -Compress; break }
   $medium=[int]$a.NdisPhysicalMedium
   $type=if($medium -in @(1,9)){'wifi'}elseif($medium -eq 8){'mobile'}else{'ethernet'}
-  # Persist only a local hash to distinguish networks on the same adapter.
+  # Build a local-only network fingerprint from adapter + profile + link properties.
+  # Gateway/DNS/prefix keep networks distinct even when Windows has no profile name.
   $profile=Get-NetConnectionProfile -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue
-  $identity=([string]$a.InterfaceGuid)+'|'+([string]$profile.Name)
-  $hash=[System.Security.Cryptography.SHA256]::Create()
-  try { $session=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-','') } finally { $hash.Dispose() }
+  $ipConfig=Get-NetIPConfiguration -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue
+  $gateways=@(
+   $ipConfig.IPv4DefaultGateway | ForEach-Object { $_.NextHop }
+   $ipConfig.IPv6DefaultGateway | ForEach-Object { $_.NextHop }
+  ) | Where-Object { $_ } | Sort-Object
+  $dns=@($ipConfig.DNSServer.ServerAddresses | Where-Object { $_ } | Sort-Object)
+  $prefixes=@(
+   $ipConfig.IPv4Address | ForEach-Object { "4:$($_.PrefixLength)" }
+   $ipConfig.IPv6Address | ForEach-Object { "6:$($_.PrefixLength)" }
+  ) | Where-Object { $_ } | Sort-Object
+  $session=Get-NetworkFingerprint ([string]$a.InterfaceGuid) ([string]$profile.Name) ($gateways -join ',') ($dns -join ',') ($prefixes -join ',')
   # Inspect routes, not merely the presence of an Up virtual adapter.
   $virtual=@(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and !$_.HardwareInterface })
   $external=@(Get-NetRoute -ErrorAction Stop | Where-Object { $_.InterfaceIndex -in $virtual.ifIndex -and !(Test-LocalOnlyPrefix $_.DestinationPrefix) })
