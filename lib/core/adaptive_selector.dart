@@ -50,7 +50,7 @@ class AdaptiveSelector {
   final scopeModels = <String, NeuralModel>{};
 
   NeuralModel _modelFor(NetworkContext context) {
-    final scope = context.sourceLearningScope;
+    final scope = _learningScopeId(context);
     final existing = scopeModels[scope];
     if (existing != null) {
       // Map insertion order is the persisted LRU order. Refresh a scope when
@@ -362,14 +362,14 @@ class AdaptiveSelector {
   /// Confidence of the local network model, independent of global sample count.
   /// Five distinct outcome observations saturate local-model trust.
   double scopeModelConfidence(NetworkContext context) {
-    final local = scopeModels[context.sourceLearningScope];
+    final local = scopeModels[_learningScopeId(context)];
     return local == null ? 0.0 : min(1.0, local.trainingSamples / 5).toDouble();
   }
 
   double score(VpnServer s, String network, int? latency, {NetworkContext? context}) {
     final latencyTerm = latency == null ? 0.0 : 1 / (1 + latency / 200);
     final vector = _vector(s, network, latency, context: context);
-    final scope = context?.sourceLearningScope;
+    final scope = context == null ? null : _learningScopeId(context);
     final local = scope == null ? null : scopeModels.remove(scope);
     if (local != null) scopeModels[scope!] = local;
     final sharedPrior = model.predict(vector);
@@ -488,8 +488,33 @@ class AdaptiveSelector {
               (entry.key as String).length > 256) {
             continue;
           }
+          final storedKey = entry.key as String;
+          // Version-5 builds before this migration stored raw sourceLearningScope
+          // strings (including mobile operator/SIM codes). Hash them on load so
+          // new writes never persist those identifiers in map keys.
+          final scopeKey = RegExp(r'^[0-9a-f]{64}
+        }
+      }
+      selector.history.addAll(parsed);
+      // Samples describe the restored weights, not the retained journal.
+      // Do not claim training progress when the serialized model was rejected.
+      final sampleCount = j['samples'];
+      selector.samples = (version == 4 || version == 5) && restored != null &&
+          sampleCount is int && sampleCount >= 0 ? sampleCount : 0;
+    } catch (_) {
+      return AdaptiveSelector();
+    }
+    return selector;
+  }
+}
+).hasMatch(storedKey)
+              ? storedKey
+              : sha256.convert(utf8.encode(storedKey)).toString();
           final local = NeuralModel.fromJson(entry.value);
-          if (local != null) selector.scopeModels[entry.key as String] = local;
+          if (local != null) {
+            selector.scopeModels.remove(scopeKey);
+            selector.scopeModels[scopeKey] = local;
+          }
         }
       }
       selector.history.addAll(parsed);
