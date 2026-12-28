@@ -55,7 +55,7 @@ class NetworkContext {
   final int? signal, downKbps, upKbps, linkMbps;
   final bool? metered, roaming, validated;
   factory NetworkContext.fromMap(Map<dynamic, dynamic> m) => NetworkContext(
-    historyKey: m['historyKey'] as String?, extended: m['extended'] == true, phoneGranted: m['phoneGranted'] == true,
+    historyKey: m['historyKey'] as String?, connectionIdentity: m['connectionIdentity'] as String?, extended: m['extended'] == true, phoneGranted: m['phoneGranted'] == true,
     wifiMhz: m['wifiMhz'] as int?, radio: m['radio'] as int?, mobileSignal: m['mobileSignal'] as int?, operator: m['operator'] as String?,
     operatorName: m['operatorName'] as String?, simOperator: m['simOperator'] as String?,
     simOperatorName: m['simOperatorName'] as String?, operatorSource: m['operatorSource'] as String?,
