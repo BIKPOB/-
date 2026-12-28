@@ -1,0 +1,111 @@
+diff --git a/common/buf/readv_reader.go b/common/buf/readv_reader.go
+--- a/common/buf/readv_reader.go
++++ b/common/buf/readv_reader.go
+@@ -45,5 +45,6 @@ type allocStrategy struct {
+ type multiReader interface {
+ 	Init([]*Buffer)
+-	Read(fd uintptr) int32
++	// Read returns (-1, nil) only when RawConn should wait for readability.
++	Read(fd uintptr) (int32, error)
+ 	Clear()
+ }
+@@ -77,17 +78,16 @@ func (r *ReadVReader) readMulti() (MultiBuffer, error) {
+ 
+ 	r.mr.Init(bs)
+ 	var nBytes int32
++	var readErr error
+ 	err := r.rawConn.Read(func(fd uintptr) bool {
+-		n := r.mr.Read(fd)
+-		if n < 0 {
+-			return false
+-		}
+-
+-		nBytes = n
+-		return true
++		nBytes, readErr = r.mr.Read(fd)
++		return nBytes >= 0 || readErr != nil
+ 	})
+ 	r.mr.Clear()
+ 
++	if err == nil {
++		err = readErr
++	}
+ 	if err != nil {
+ 		ReleaseMulti(MultiBuffer(bs))
+ 		return nil, err
+diff --git a/common/buf/readv_posix.go b/common/buf/readv_posix.go
+--- a/common/buf/readv_posix.go
++++ b/common/buf/readv_posix.go
+@@ -5,5 +5,6 @@ package buf
+ 
+ import (
++	"os"
+ 	"syscall"
+ 	"unsafe"
+ )
+@@ -25,10 +26,18 @@ func (r *posixReader) Init(bs []*Buffer) {
+ 	r.iovecs = iovecs
+ }
+ 
+-func (r *posixReader) Read(fd uintptr) int32 {
+-	n, _, e := syscall.Syscall(syscall.SYS_READV, fd, uintptr(unsafe.Pointer(&r.iovecs[0])), uintptr(len(r.iovecs)))
+-	if e != 0 {
+-		return -1
++func (r *posixReader) Read(fd uintptr) (int32, error) {
++	for {
++		n, _, e := syscall.Syscall(syscall.SYS_READV, fd, uintptr(unsafe.Pointer(&r.iovecs[0])), uintptr(len(r.iovecs)))
++		switch e {
++		case 0:
++			return int32(n), nil
++		case syscall.EINTR:
++			continue
++		case syscall.EAGAIN:
++			return -1, nil
++		default:
++			return 0, os.NewSyscallError("readv", e)
++		}
+ 	}
+-	return int32(n)
+ }
+diff --git a/common/buf/readv_windows.go b/common/buf/readv_windows.go
+--- a/common/buf/readv_windows.go
++++ b/common/buf/readv_windows.go
+@@ -26,22 +26,30 @@ func (r *windowsReader) Clear() {
+ 	r.bufs = r.bufs[:0]
+ }
+ 
+-func (r *windowsReader) Read(fd uintptr) int32 {
++func (r *windowsReader) Read(fd uintptr) (int32, error) {
+ 	// On the first invocation, we return -1 to indicate "not ready"
+ 	// to make rawConn.Read wait for readability using the runtime's own mechanism
+ 	// because syscall.WSARecv() is a blocking call when used with nil OVERLAPPED
+ 	if !r.ready {
+ 		r.ready = true
+-		return -1
++		return -1, nil
+ 	}
+ 
+-	var nBytes uint32
+-	var flags uint32
+-	err := syscall.WSARecv(syscall.Handle(fd), &r.bufs[0], uint32(len(r.bufs)), &nBytes, &flags, nil, nil)
+-	if err != nil {
+-		return -1
++	for {
++		var nBytes uint32
++		var flags uint32
++		err := syscall.WSARecv(syscall.Handle(fd), &r.bufs[0], uint32(len(r.bufs)), &nBytes, &flags, nil, nil)
++		if errno, ok := err.(syscall.Errno); ok && errno == syscall.Errno(10004) {
++			continue
++		}
++		if errno, ok := err.(syscall.Errno); ok && errno == syscall.Errno(10035) {
++			return -1, nil
++		}
++		if err != nil {
++			return 0, err
++		}
++		return int32(nBytes), nil
+ 	}
+-	return int32(nBytes)
+ }
+ 
+ func newMultiReader() multiReader {

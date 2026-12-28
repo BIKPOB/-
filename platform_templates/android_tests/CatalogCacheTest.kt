@@ -15,9 +15,29 @@ class CatalogCacheTest {
     @Test fun publisherMirrorKeepsOriginalAsFallback() {
         val original = CatalogCache.sources.getValue("igareck RU VLESS")
         assertEquals(listOf(original.replace("raw.githubusercontent.com", "raw.githack.com"), original),
-            CatalogCache.addresses(original))
+            CatalogCache.addresses(original).take(2))
+        assertTrue(CatalogCache.addresses(original).last().startsWith("https://api.github.com/"))
         val other = CatalogCache.sources.getValue("NiREvil/vless")
-        assertEquals(listOf(other), CatalogCache.addresses(other))
+        assertEquals(other, CatalogCache.addresses(other).first())
+        assertTrue(CatalogCache.addresses(other).last().startsWith("https://api.github.com/"))
+    }
+    @Test fun publisherMirrorsIncludeGitHubContentsApiFallback() {
+        val igareck = CatalogCache.sources.getValue("igareck RU Mobile whitelist")
+        val igareckAddresses = CatalogCache.addresses(igareck)
+        assertEquals(3, igareckAddresses.size)
+        assertEquals(igareck.replace("raw.githubusercontent.com", "raw.githack.com"), igareckAddresses[0])
+        assertEquals(igareck, igareckAddresses[1])
+        assertEquals(
+            "https://api.github.com/repos/igareck/vpn-configs-for-russia/contents/Vless-Reality-White-Lists-Rus-Mobile.txt?ref=main",
+            igareckAddresses[2]
+        )
+        val wireguard = CatalogCache.sources.getValue("NiREvil/vless")
+        assertEquals(
+            "https://api.github.com/repos/NiREvil/vless/contents/sub/v2rayng-wg.txt?ref=main",
+            CatalogCache.addresses(wireguard).last()
+        )
+        assertEquals(listOf("https://example.com/feed.txt"),
+            CatalogCache.addresses("https://example.com/feed.txt"))
     }
     @Test fun originalCacheOrdinalsRemainStable() {
         assertEquals(listOf(
@@ -40,6 +60,16 @@ class CatalogCacheTest {
         assertTrue(CatalogCache.sources.containsKey("vair/VLESS alive"))
         assertTrue(CatalogCache.sources.containsKey("barry-far/VLESS"))
         assertTrue(CatalogCache.sources.containsKey("barry-far/Shadowsocks"))
+        assertTrue(CatalogCache.sources.containsKey("imnocrew · VLESS top 100"))
+        assertTrue(CatalogCache.sources.containsKey("imnocrew · Shadowsocks top 200"))
+        assertTrue(CatalogCache.sources.containsKey("Splate · VLESS"))
+        assertTrue(CatalogCache.sources.containsKey("Splate · mobile whitelist"))
+        // Dart's additionalSources and Android's persistent cache map must agree.
+        assertEquals(
+            CatalogCache.sources.keys.toList().takeLast(4),
+            listOf("imnocrew · VLESS top 100", "imnocrew · Shadowsocks top 200",
+                "Splate · VLESS", "Splate · mobile whitelist")
+        )
     }
     @Test fun candidateDoesNotOverwriteValidatedSnapshot() {
         val context: Context = RuntimeEnvironment.getApplication()

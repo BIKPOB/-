@@ -31,12 +31,43 @@ object CatalogCache {
         "igareck RU Mobile whitelist" to "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt",
         "vair/VLESS alive" to "https://raw.githubusercontent.com/lm705/vair/main/vless_alive.txt",
         "barry-far/VLESS" to "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
-        "barry-far/Shadowsocks" to "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt"
+        "barry-far/Shadowsocks" to "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt",
+        // New feeds are appended; source ordinals above are persisted on installed devices.
+        "imnocrew · VLESS top 100" to "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top100-vless.txt",
+        "imnocrew · Shadowsocks top 200" to "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200-ss.txt",
+        "Splate · VLESS" to "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/only_vless.txt",
+        "Splate · mobile whitelist" to "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/whitelist.txt"
     )
-    fun addresses(original: String): List<String> =
-        if (original.startsWith("https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/"))
-            listOf(original.replace("raw.githubusercontent.com", "raw.githack.com"), original)
-        else listOf(original)
+    fun githubApiMirror(original: String): String? {
+        val uri = try { java.net.URI(original) } catch (_: Exception) { return null }
+        if (uri.scheme != "https" || uri.host != "raw.githubusercontent.com" ||
+            uri.rawQuery != null || uri.rawFragment != null) return null
+        val parts = uri.path.trim('/').split('/')
+        if (parts.size < 4) return null
+        val owner = parts[0]
+        val repository = parts[1]
+        val branch: String
+        val file: List<String>
+        if (parts.size >= 6 && parts[2] == "refs" &&
+            (parts[3] == "heads" || parts[3] == "tags")) {
+            branch = parts[4]
+            file = parts.drop(5)
+        } else {
+            branch = parts[2]
+            file = parts.drop(3)
+        }
+        if (owner.isBlank() || repository.isBlank() || branch.isBlank() || file.isEmpty()) return null
+        val path = file.joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val ref = java.net.URLEncoder.encode(branch, "UTF-8")
+        return "https://api.github.com/repos/$owner/$repository/contents/$path?ref=$ref"
+    }
+    fun addresses(original: String): List<String> {
+        val publisherMirrors =
+            if (original.startsWith("https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/"))
+                listOf(original.replace("raw.githubusercontent.com", "raw.githack.com"), original)
+            else listOf(original)
+        return (publisherMirrors + listOfNotNull(githubApiMirror(original))).distinct()
+    }
     private fun cache(context: Context, source: String, validated: Boolean): AtomicFile {
         val index = sources.keys.indexOf(source)
         require(index >= 0)
@@ -61,7 +92,10 @@ object CatalogCache {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             if (scheduler.getPendingJob(7541) == null) scheduler.schedule(
                 JobInfo.Builder(7541, ComponentName(context, CatalogRefreshJob::class.java))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    // The full 14-feed refresh is a background bulk download.
+                    // Keep it off metered mobile data; the app's small recovery
+                    // whitelist refresh remains available on the active network.
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                     .setPeriodic(6 * 60 * 60 * 1000L)
                     .setPersisted(true).build())
         } catch (_: Exception) { /* Foreground refresh remains available. */ }
@@ -86,9 +120,16 @@ class CatalogRefreshJob : JobService() {
                 val request = URL(address).openConnection() as HttpsURLConnection
                 connection = request
                 try {
-                    request.connectTimeout = 8000; request.readTimeout = 8000
+                    request.connectTimeout = 6000; request.readTimeout = 6000
                     request.instanceFollowRedirects = false
-                    val deadline = android.os.SystemClock.elapsedRealtime() + 25000
+                    val apiMirror = address.startsWith("https://api.github.com/")
+                    if (apiMirror) {
+                        request.setRequestProperty("Accept", "application/vnd.github+json")
+                        request.setRequestProperty("User-Agent", "QuietVPN-Catalog/1.1")
+                    }
+                    // Keep the 14-feed background job within JobScheduler's bounded window,
+                    // even when raw, publisher and API mirrors are all unavailable.
+                    val deadline = android.os.SystemClock.elapsedRealtime() + 15000
                     check(request.responseCode == 200)
                     val bytes = ByteArrayOutputStream()
                     request.inputStream.use { input ->
@@ -97,13 +138,22 @@ class CatalogRefreshJob : JobService() {
                             check(!stopped.get() && android.os.SystemClock.elapsedRealtime() < deadline)
                             val count = input.read(buffer)
                             if (count < 0) break
-                            check(bytes.size() + count <= CatalogCache.MAX_BYTES)
+                            // Contents API base64 expands the file by about one third.
+                            check(bytes.size() + count <= CatalogCache.MAX_BYTES * 2)
                             bytes.write(buffer, 0, count)
                         }
                     }
                     check(!stopped.get())
+                    // The GitHub Contents API returns JSON/base64; raw mirrors return the file.
+                    val text = if (apiMirror) {
+                        val response = JSONObject(bytes.toString("UTF-8"))
+                        check(response.optString("encoding") == "base64")
+                        val encoded = response.optString("content").replace(Regex("\\s"), "")
+                        val decoded = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                        String(decoded, Charsets.UTF_8)
+                    } else bytes.toString("UTF-8")
+                    check(text.toByteArray(Charsets.UTF_8).size in 1..CatalogCache.MAX_BYTES)
                     // Candidate is parsed and validated in Dart before display/use.
-                    val text = bytes.toString("UTF-8")
                     if (source.startsWith("igareck")) check(text.lineSequence().any {
                         it.startsWith("vless://") || it.startsWith("ss://")
                     })

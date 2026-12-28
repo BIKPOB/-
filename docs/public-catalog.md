@@ -155,3 +155,84 @@ barry-far VLESS/Shadowsocks. Source families are round-robined during candidate
 ordering; labels are not availability or trust claims. Android background
 refresh includes each feed and preserves the original six cache indices for
 installed users.
+
+## Дополнительные источники — аудит 25 декабря 2026
+
+В каталог добавлены четыре источника обнаружения кандидатов:
+
+- imnocrew: отдельные base64-подписки top100 VLESS и top200 Shadowsocks;
+  репозиторий указывает обновление 22.12.2026 и сортировку по скорости загрузки.
+- Splate: отдельная VLESS-подписка и мобильный whitelist-пул. Автор заявляет
+  обновление и региональные проверки примерно каждые три часа; это заявление
+  издателя, не независимая гарантия работы из сети пользователя.
+
+Splate whitelist содержит смешанные протоколы. Парсер Quiet VPN намеренно
+сохраняет только поддерживаемые VLESS и Shadowsocks, а VMess, Trojan и
+Hysteria2 не запускает и не импортирует. Все четыре потока проходят те же
+ограничения HTTPS, размера, URI-парсера, проверки публичного адреса и
+дедупликации, что и остальные источники. Источник мобильного whitelist
+добавлен как отдельная provenance-группа, а не как подтверждение работы
+на любом мобильном операторе.
+
+Список источников расширяет пул кандидатов, но не делает их доверенными.
+Статусы издателя «alive», «verified» или «быстрый» не становятся результатом
+локальной проверки Quiet VPN. Перед положительным обучением требуется
+успешная проверка полного VPN-туннеля; ICMP/TCP доступность сама по себе
+не является доказательством работы прокси.
+
+Проверенные ссылки:
+- https://github.com/imnocrew/vpn-configs
+- https://github.com/splatedk-web/vless-splate-configs-country
+
+
+
+## Сверка текущей реализации 1.1.1 — 27 декабря 2026
+
+Старые разделы выше описывают исторические версии каталога и прежние лимиты (в том числе максимум 100 профилей на протокол). В текущем парсере 1.1.1 такого лимита нет: каждый источник ограничен 2 МиБ, сохраняются все различные корректные профили поддерживаемых схем, а неизвестные/неподдерживаемые схемы отбрасываются. На уровне каталога поддерживаются VLESS, Shadowsocks и WireGuard; VMess, Trojan и Hysteria2 не запускаются.
+
+Текущая конфигурация содержит 14 HTTPS feed URL:
+
+- igareck: RU Mobile whitelist, RU Mobile-150, RU VLESS, RU Shadowsocks;
+- 0xRadikal verified;
+- Au1rxx general;
+- NiREvil WireGuard;
+- vair VLESS alive;
+- barry-far VLESS и Shadowsocks;
+- imnocrew VLESS top 100 и Shadowsocks top 200;
+- Splate VLESS и mobile whitelist.
+
+Android JobScheduler обновляет эти группы примерно раз в шесть часов только через unmetered-сеть (обычно Wi-Fi); полный 14-feed bulk refresh не расходует лимитный мобильный трафик. Небольшой recovery whitelist может обновляться отдельно на активной сети. Он сохраняет candidate snapshot отдельно от последнего foreground-validated snapshot. Перед использованием Dart повторно прогоняет каждый снимок через тот же строгий парсер. Windows прогревает полный каталог в фоне при запуске только если сеть не помечена как metered; быстрый поиск не ждёт сетевого обновления и использует локальные snapshots/assets.
+
+### Внешняя доступность feed URL
+
+Внешняя проверка 27.12.2026 получила содержимое всех 14 настроенных raw.githubusercontent.com URL. Это подтверждает доступность самих файлов из внешней точки проверки, но не доказывает, что raw GitHub доступен через конкретный российский мобильный/домашний оператор. Все эти URL используют общую инфраструктуру GitHub CDN; GitHub API fallback применяется приложением только после неудачи raw/publisher mirror и только к raw.githubusercontent.com.
+
+Встроенные резервные снимки на момент проверки:
+- public-proxies.txt: 1 038 строк — 919 VLESS и 119 Shadowsocks;
+- public-wireguard.txt: 120 строк, из них 118 wireguard:// URI;
+- public-recovery.txt: 83 VLESS-профиля среди 106 непустых строк; заголовок снимка датирован 14.11.2026.
+
+Живой igareck RU Mobile whitelist при проверке имел отметку 27.12.2026 13:12 (Москва) и 10 строк конфигураций, преимущественно несколько fingerprint-вариантов на двух endpoint. Это заметно меньше встроенного снимка и подчёркивает необходимость endpoint spreading и локального теста каждого профиля; количество строк не равно количеству независимых серверов.
+
+**Важно:** эта проверка не открывала VPN-туннели к каждому опубликованному endpoint. Feed HTTP 200, статус автора «alive/verified», DNS-ответ или TCP connect не подтверждают рабочий VPN. Доступность каждого узла нужно проверять из текущей сети пользователя отдельно: сначала протокольный handshake/HTTPS через proxy, затем полный системный туннель и HTTPS через него. Только последнее считается положительным обучающим результатом.
+
+
+### Android mirror fallback update
+
+The Android JobScheduler now uses the same fallback order as the Dart foreground loader: publisher mirror (for igareck), raw.githubusercontent.com, then GitHub Contents API. API JSON is base64-decoded and the decoded text is still revalidated by Dart before use. Each mirror request is bounded to 6-second connect/read timeouts and a 15-second total deadline so a blocked feed cannot monopolize the periodic job. A 14-feed worst case is bounded to roughly eight minutes before scheduler overhead.
+
+GitHub Contents API may omit the inline base64 content for files larger than 1 MiB. Such a source still needs raw delivery or a publisher mirror; on failure the previous cache/bundled snapshot is retained. The API fallback is a different hostname/path, not an independent hosting provider, so it does not eliminate concentration risk in GitHub infrastructure.
+
+
+### Live feed inventory, URI/endpoint-level count
+
+The 14 live feeds were fetched and their URI lines counted (not passed through the app's Dart ProfilePolicy parser and not network-tested):
+
+| Scheme | Raw URI lines | Unique URI strings | Distinct host:port endpoints |
+|---|---:|---:|---:|
+| VLESS | 7,816 | 7,679 | 3,907 |
+| Shadowsocks | 3,475 | 3,475 | 1,667 |
+| WireGuard | 50 | 50 | 50 |
+| **Total** | **11,341** | **11,204** | **5,624** |
+
+Four Shadowsocks lines did not yield a simple host:port under the inventory parser; the app's own profile parser remains authoritative. These counts include malformed or unsupported parameter combinations that the app may reject. They must not be presented as 11,341 usable servers. The VLESS profile-to-endpoint ratio is approximately 2:1, so the endpoint-spreading queue is important: it tests different destinations before alternate profile variants at an already-seen host:port.

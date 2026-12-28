@@ -28,6 +28,12 @@ jobs:
           cache: true
       - name: Generate Windows runner
         run: python tools/bootstrap.py --platforms windows
+      - name: Build Windows WLAN metadata helper
+        run: |
+          $source = Get-Content platform_templates/windows/WlanChannel.cs -Raw
+          Add-Type -TypeDefinition $source -OutputAssembly platform_templates/windows/QuietVpnWlanApi.dll -OutputType Library
+      - name: Test Windows WLAN channel metadata helper
+        run: ./platform_templates/windows/network.ps1 -Operation check
       - name: Analyze and test Flutter
         run: |
           flutter analyze
@@ -39,6 +45,13 @@ jobs:
           repository: XTLS/Xray-core
           ref: c77a4d0e4932a53f3eeafafdfef877b56fd660ad
           path: xray-source
+      - name: Apply targeted Windows Xray readv error fix
+        working-directory: xray-source
+        run: |
+          git apply --check ../tools/windows/patches/xray-windows-readv-errors.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply ../tools/windows/patches/xray-windows-readv-errors.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/setup-go@v5
         with:
           go-version-file: xray-source/go.mod

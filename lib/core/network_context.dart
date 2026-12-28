@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart' as crypto;
+
 /// A transient snapshot. Android's link estimates are not measured VPN speed.
 class NetworkContext {
   const NetworkContext({this.type = 'other', this.session = '', this.historyKey, this.signal, this.linkMbps,
@@ -28,6 +31,23 @@ class NetworkContext {
   String get carrierLabel => mobileOperator == null ? 'оператор не определён'
       : _carrierName(operatorName, mobileOperator!);
   String get environmentKey => '$type|${type == "mobile" ? mobileOperator ?? "?" : "?"}${type == "mobile" && simOperator != null ? "/$simOperator" : ""}|${radio ?? 0}|${wifiBand ?? 0}${(historyKey ?? session).isEmpty ? '' : '|${historyKey ?? session}'}';
+  /// Stable one-way key for persisted per-network caches. Raw environment
+  /// keys may include mobile operator/SIM metadata and must not be stored.
+  static String persistedKey(String value) =>
+      RegExp(r'^[0-9a-f]{64}$').hasMatch(value)
+          ? value
+          : crypto.sha256.convert(utf8.encode(value)).toString();
+  String get persistedEnvironmentKey => persistedKey(environmentKey);
+
+  /// Scope for source-level learning: Wi-Fi is isolated by its installation-local
+  /// network fingerprint and band; mobile evidence is pooled by carrier/SIM/roaming
+  /// so it can learn across changing mobile sessions without mixing operators.
+  /// Unknown mobile operators remain session-isolated.
+  String get sourceLearningScope => type == 'wifi'
+      ? 'wifi|${historyKey ?? session}|${wifiBand ?? 0}'
+      : type == 'mobile' ? mobileLearningScope
+      : type == 'ethernet' ? 'ethernet|${historyKey ?? session}'
+      : '${type == 'offline' || ambiguous ? 'unscoped' : type}|${historyKey ?? session}';
   int? get wifiBand => wifiMhz == null ? null : wifiMhz! >= 5925 ? 6 : wifiMhz! >= 4900 ? 5 : 2;
   String get radioLabel => radio == 20 ? '5G NR' : radio == 13 ? 'LTE' :
     [3, 5, 6, 8, 9, 10, 12, 14, 15].contains(radio) ? '3G' :
@@ -61,4 +81,3 @@ class NetworkContext {
     '${type == 'mobile' && extended ? ' · $radioLabel${phoneGranted ? '' : ' (нет разрешения)'}' : ''}'
     '${signal == null ? '' : ' · сигнал $signal'}${metered == true ? ' · лимитный трафик' : ''}${roaming == true ? ' · роуминг' : ''}';
 }
-

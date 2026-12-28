@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quiet_vpn/core/adaptive_selector.dart';
 import 'package:quiet_vpn/core/models.dart';
@@ -20,24 +22,29 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
         return false;
       }
   }
+  final scopeId = crypto.sha256.convert(utf8.encode(c.sourceLearningScope)).toString();
   for (final row in m.journal.reversed) {
     if (row['profile'] != same && row['profileId'] != id) continue;
     final stamp = DateTime.tryParse(row['time']?.toString() ?? '');
     if (stamp == null) continue;
     final age = clock.difference(stamp.toUtc());
     if (age.isNegative || age >= const Duration(days: 7)) continue;
-    if (row['profile'] == same &&
+    final exact = row['profile'] == same;
+    final sameScope = row['scopeId'] == scopeId || (row['scopeId'] == null && exact);
+    if (sameScope &&
         (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
         age < const Duration(minutes: 10)) {
       return false;
     }
-    if (row['outcome'] == 'verified' || row['outcome'] == 'usable') { return true; }
+    if (sameScope && (row['outcome'] == 'verified' || row['outcome'] == 'usable')) { return true; }
   }
   for (final proof in m.proven[id] ?? const <Map<String, dynamic>>[]) {
     final stamp = DateTime.tryParse(proof['time']?.toString() ?? '');
     if (stamp == null) continue;
     final age = clock.difference(stamp.toUtc());
-    if (!age.isNegative && age < const Duration(days: 7)) { return true; }
+    final sameScope = proof['scopeId'] == scopeId ||
+        (proof['scopeId'] == null && proof['networkKey'] == same);
+    if (!age.isNegative && age < const Duration(days: 7) && sameScope) { return true; }
   }
   return false;
 }
@@ -113,8 +120,10 @@ int speedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) {
     final stamp = DateTime.tryParse(entry['time']?.toString() ?? '');
     if (stamp == null || clock.isBefore(stamp) ||
         clock.difference(stamp) >= const Duration(hours: 24)) { return 0; }
-    if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable' &&
-        entry['outcome'] != 'proxy_verified') {
+    // Proxy-only HTTPS can screen a candidate, but it is not a full-tunnel
+    // throughput measurement. Continue to the latest usable VPN sample instead.
+    if (entry['outcome'] == 'proxy_verified') continue;
+    if (entry['outcome'] != 'verified' && entry['outcome'] != 'usable') {
       return 0;
     }
     return max(0, (entry['bytesPerSecond'] as num?)?.toInt() ?? 0);

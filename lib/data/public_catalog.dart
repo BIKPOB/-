@@ -64,6 +64,17 @@ class PublicCatalog {
       'https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt',
     'barry-far/Shadowsocks':
       'https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt',
+    // Maintained base64 subscriptions (VLESS-only and Shadowsocks-only).
+    'imnocrew · VLESS top 100':
+      'https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top100-vless.txt',
+    'imnocrew · Shadowsocks top 200':
+      'https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200-ss.txt',
+    // Publisher reports frequent regional checks; only supported protocols
+    // survive the strict parser. VMess/Trojan/Hysteria2 are deliberately skipped.
+    'Splate · VLESS':
+      'https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/only_vless.txt',
+    'Splate · mobile whitelist':
+      'https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/whitelist.txt',
   };
   /// Texts above this size are parsed in a short-lived isolate: a full refresh
   /// parses hundreds of kilobytes per source, which used to run on the UI isolate.
@@ -140,6 +151,10 @@ class PublicCatalog {
     if (sourceName == 'vair/VLESS alive') return 'vair · VLESS alive';
     if (sourceName == 'barry-far/VLESS') return 'barry-far · VLESS';
     if (sourceName == 'barry-far/Shadowsocks') return 'barry-far · Shadowsocks';
+    if (sourceName == 'imnocrew · VLESS top 100') return 'imnocrew · VLESS';
+    if (sourceName == 'imnocrew · Shadowsocks top 200') return 'imnocrew · Shadowsocks';
+    if (sourceName == 'Splate · VLESS') return 'Splate · VLESS';
+    if (sourceName == 'Splate · mobile whitelist') return 'Splate · mobile whitelist';
     return sourceName;
   }
 

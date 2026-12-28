@@ -24,11 +24,59 @@ function Test-LocalOnlyPrefix([string]$Prefix) {
  } catch { return $false }
 }
 function Get-CombinedMetric($Route) { return ([long]$Route.RouteMetric + [long]$Route.InterfaceMetric) }
+function Get-WifiChannel([Guid]$InterfaceGuid) {
+ try {
+  if(!('QuietVpnWlanApi' -as [type])) {
+   $assembly=Join-Path $PSScriptRoot 'QuietVpnWlanApi.dll'
+   if(!(Test-Path $assembly)){return $null}
+   Add-Type -Path $assembly -ErrorAction Stop | Out-Null
+  }
+  return [QuietVpnWlanApi]::GetChannel($InterfaceGuid)
+ } catch { return $null }
+}
+function Get-NetworkFingerprint([string]$AdapterGuid,[string]$ProfileName,[string]$Gateway,[string]$Dns,[string]$Prefix) {
+ $identity="adapter=$AdapterGuid|profile=$ProfileName|gw=$Gateway|dns=$Dns|prefix=$Prefix"
+ $hash=[System.Security.Cryptography.SHA256]::Create()
+ try { return ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-','') }
+ finally { $hash.Dispose() }
+}
+function Get-WifiCenterFrequency([Nullable[uint32]]$Channel,[int]$Build=[Environment]::OSVersion.Version.Build) {
+ if($null -eq $Channel) { return $null }
+ # Windows 11 can use 6 GHz, whose channel numbers overlap 2.4/5 GHz.
+ # Until the API returns center frequency, keep newer systems unscoped rather than misclassifying 6 GHz.
+ if($Build -ge 22000) { return $null }
+ $c=[int]$Channel
+ if($c -ge 1 -and $c -le 13) { return 2407 + (5*$c) }
+ if($c -eq 14) { return 2484 }
+ if($c -ge 32 -and $c -le 177) { return 5000 + (5*$c) }
+ return $null
+}
 switch ($Operation) {
  'check' {
   $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
   if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
-  @{admin=$true} | ConvertTo-Json -Compress
+  # Exercise the native WLAN API binding without requiring a Wi-Fi adapter on CI.
+  $null=Get-WifiChannel ([guid]::Empty)
+  $same=Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24'
+  if($same -ne (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24')){throw 'Network fingerprint is not stable'}
+  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '198.51.100.1' '192.0.2.53' '4:24')){throw 'Different gateways shared a network fingerprint'}
+  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.54' '4:24')){throw 'Different DNS networks shared a fingerprint'}
+  $cases=@(
+   @{channel=1;expected=2412}, @{channel=6;expected=2437},
+   @{channel=11;expected=2462}, @{channel=14;expected=2484},
+   @{channel=36;expected=5180}, @{channel=149;expected=5745},
+   @{channel=0;expected=$null}, @{channel=178;expected=$null}
+  )
+  if($null -ne (Get-WifiCenterFrequency ([uint32]1) 22000)){throw 'Windows 11 ambiguous channels must remain unscoped'}
+  foreach($case in $cases) {
+   $actual=Get-WifiCenterFrequency ([uint32]$case.channel) 20348
+   if($null -eq $case.expected) {
+    if($null -ne $actual){throw "Unexpected Wi-Fi frequency for channel $($case.channel): $actual"}
+   } elseif($actual -ne $case.expected) {
+    throw "Wrong Wi-Fi frequency for channel $($case.channel): $actual"
+   }
+  }
+  @{admin=$true;wlanHelper=$true;fingerprint=$true} | ConvertTo-Json -Compress
  }
  'prepare' {
   New-Item -ItemType Directory -Force -Path $Path | Out-Null
@@ -48,11 +96,20 @@ switch ($Operation) {
   if(!$a){ @{type='offline';session=''} | ConvertTo-Json -Compress; break }
   $medium=[int]$a.NdisPhysicalMedium
   $type=if($medium -in @(1,9)){'wifi'}elseif($medium -eq 8){'mobile'}else{'ethernet'}
-  # Persist only a local hash to distinguish networks on the same adapter.
+  # Build a local-only network fingerprint from adapter + profile + link properties.
+  # Gateway/DNS/prefix keep networks distinct even when Windows has no profile name.
   $profile=Get-NetConnectionProfile -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue
-  $identity=([string]$a.InterfaceGuid)+'|'+([string]$profile.Name)
-  $hash=[System.Security.Cryptography.SHA256]::Create()
-  try { $session=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-','') } finally { $hash.Dispose() }
+  $ipConfig=Get-NetIPConfiguration -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue
+  $gateways=@(
+   $ipConfig.IPv4DefaultGateway | ForEach-Object { $_.NextHop }
+   $ipConfig.IPv6DefaultGateway | ForEach-Object { $_.NextHop }
+  ) | Where-Object { $_ } | Sort-Object
+  $dns=@($ipConfig.DNSServer.ServerAddresses | Where-Object { $_ } | Sort-Object)
+  $prefixes=@(
+   $ipConfig.IPv4Address | ForEach-Object { "4:$($_.PrefixLength)" }
+   $ipConfig.IPv6Address | ForEach-Object { "6:$($_.PrefixLength)" }
+  ) | Where-Object { $_ } | Sort-Object
+  $session=Get-NetworkFingerprint ([string]$a.InterfaceGuid) ([string]$profile.Name) ($gateways -join ',') ($dns -join ',') ($prefixes -join ',')
   # Inspect routes, not merely the presence of an Up virtual adapter.
   $virtual=@(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and !$_.HardwareInterface })
   $external=@(Get-NetRoute -ErrorAction Stop | Where-Object { $_.InterfaceIndex -in $virtual.ifIndex -and !(Test-LocalOnlyPrefix $_.DestinationPrefix) })
@@ -60,9 +117,10 @@ switch ($Operation) {
   $disabled=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters' -Name DisabledComponents -ErrorAction SilentlyContinue).DisabledComponents
   $ipv6=($binding.Enabled -eq $true -and (($disabled -band 255) -ne 255))
   $forwarding=@(Get-NetIPInterface -InterfaceIndex $a.ifIndex -ErrorAction Stop | Where-Object Forwarding -eq Enabled).Count -gt 0
+  $wifiMhz=if($type -eq 'wifi'){Get-WifiCenterFrequency (Get-WifiChannel ([guid]$a.InterfaceGuid))}else{$null}
   $linkMbps=[int]([double]$a.ReceiveLinkSpeed / 1000000)
   if($linkMbps -le 0){$linkMbps=$null}
-  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
+  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;wifiMhz=$wifiMhz;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
  }
  'tunnel' {
   $a=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
@@ -80,10 +138,10 @@ switch ($Operation) {
    # The owner process must have exited before this operation. Remove only our
    # fixed adapter's configuration, including state left by forced termination.
    Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses -ErrorAction Stop
-   Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq '172.29.211.1' -or $_.IPAddress -eq 'fd7a:115c:a1e0::1' } | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop
+   Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -in @('172.29.211.1','fd7a:115c:a1e0::1','3fff::1') } | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop
    Get-NetRoute -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object DestinationPrefix -in @('0.0.0.0/0','::/0','0.0.0.0/1','128.0.0.0/1','::/1','8000::/1') | Remove-NetRoute -Confirm:$false -ErrorAction Stop
    $remaining=@(Get-NetRoute -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object DestinationPrefix -in @('0.0.0.0/0','::/0','0.0.0.0/1','128.0.0.0/1','::/1','8000::/1'))
-   $addresses=@(Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq '172.29.211.1' -or $_.IPAddress -eq 'fd7a:115c:a1e0::1' })
+   $addresses=@(Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -in @('172.29.211.1','fd7a:115c:a1e0::1','3fff::1') })
    if($remaining.Count -or $addresses.Count){throw 'Owned TUN cleanup not confirmed'}
   }
  }

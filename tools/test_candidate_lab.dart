@@ -32,6 +32,11 @@ class Host implements CandidateHost {
   }
   @override Future<void> stopCandidates() async {stops++;running=false;}
 }
+class TimeoutStartHost extends Host {
+  @override Future<void> startCandidates(String configuration) async {
+    throw TimeoutException('candidate core startup timed out');
+  }
+}
 class Probe extends NetworkAnalyzer {
   Probe(this.host);final Host host;
   int handshakes=0,maxHandshakes=0,downloads=0,maxDownloads=0;
@@ -177,12 +182,29 @@ Future<void> raceAndValidation() async {
   check(probe.gstatic==3 && probe.cloudflare==3,'Both HTTPS controls were not raced for every candidate');
   check(results.where((r)=>r.usable).length==2,'A blocked first control hid candidates that pass the second one');
   final broken=VpnServer.fromJson({...fixture(4).toJson(),'profile':'garbage'});
+  final mixedAttempted=<VpnServer>[];
   final mixed=await CandidateLab(Host(),probe:OneControlBlockedProbe()).run(
     [broken,fixture(1),fixture(2)],deep:false,metered:true,target:1000000,
-    routeValid:()async=>true,status:(_){});
+    routeValid:()async=>true,status:(_){},onAttempt:(batch)async{mixedAttempted.addAll(batch);});
   check(mixed.any((r)=>r.server.id=='4' && r.error?.startsWith('Профиль не разобран')==true),
     'Unparsable profile was not rejected before the core start');
   check(mixed.where((r)=>r.usable).length==2,'Unparsable profile vetoed valid peers');
+  check(!mixedAttempted.any((s)=>s.id=='4') && mixedAttempted.length==2,
+    'Unparsable profile was marked attempted and consumed search rotation');
+  final startHost=Host()..badFirst=true;
+  final started=<String>[];
+  await CandidateLab(startHost,probe:Probe(startHost)).run(
+    [fixture(1),fixture(2),fixture(3)],deep:false,metered:true,target:1000000,
+    routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{started.addAll(batch.map((s)=>s.id));});
+  check(started.join(',')=='2,3',
+    'Local candidate-core startup failure consumed server rotation');
+  final dnsAttempted=<VpnServer>[];
+  final dnsResults=await CandidateLab(FailedDnsHost(),probe:OneControlBlockedProbe()).run(
+    [fixture(5)],deep:false,metered:true,routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{dnsAttempted.addAll(batch);});
+  check(dnsResults.single.error?.startsWith('Разрешение адреса:')==true &&
+    dnsAttempted.isEmpty,'DNS failure consumed search rotation without reaching the core');
 }
 // Node 3 answers at once, node 2 after [midDelay], node 1 fails after a long wait.
 class FirstWinsProbe extends NetworkAnalyzer {
@@ -275,6 +297,22 @@ class BlockedControlProbe extends NetworkAnalyzer {
 class FailedDnsHost extends Host {
   @override Future<String> resolveCandidate(String host) async => throw const SocketException('DNS unavailable');
 }
+class ReorderedDnsHost extends Host {
+  @override Future<String> resolveCandidate(String host) async {
+    final id=int.parse(RegExp(r'node(\d+)').firstMatch(host)!.group(1)!);
+    await Future<void>.delayed(Duration(milliseconds:(4-id)*15));
+    return '203.0.113.$id';
+  }
+}
+Future<void> stableAttemptOrder() async {
+  final attempted=<String>[];
+  await CandidateLab(ReorderedDnsHost(),probe:OneControlBlockedProbe()).run(
+    [fixture(1),fixture(2),fixture(3)],deep:false,metered:true,target:1000000,
+    routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{attempted.addAll(batch.map((s)=>s.id));});
+  check(attempted.join(',')=='1,2,3',
+    'Concurrent DNS resolution changed the candidate queue order');
+}
 Future<void> recoveryRegression() async {
   final probe=BlockedControlProbe(),host=Host();
   final attempted=<VpnServer>[];
@@ -285,6 +323,17 @@ Future<void> recoveryRegression() async {
   check(result.every((r)=>r.latencyMs==45 && r.error==null && r.speeds.isEmpty),'Blocked first control hid passing second control');
   check(probe.calls==12,'Recovery did not race both independent controls');
   check(!host.running,'Recovery core leaked');
+  final startupHost=TimeoutStartHost();
+  final startupAttempted=<VpnServer>[];
+  final startupResults=await CandidateLab(startupHost,probe:OneControlBlockedProbe()).run(
+    [fixture(1),fixture(2)],deep:false,metered:true,firstWins:true,
+    policy:const SelectionPolicy(fastSeconds:4),
+    routeValid:()async=>true,status:(_){},
+    onAttempt:(batch)async{startupAttempted.addAll(batch);});
+  check(startupResults.length==2 &&
+    startupResults.every((r)=>r.error?.contains('Проверочный Xray не запустился')==true),
+    'Candidate-core startup timeout aborted the search instead of returning to the tunnel queue');
+  check(startupAttempted.isEmpty,'A candidate-core startup timeout consumed server rotation');
   final literal=VpnServer.fromJson({...fixture(1).toJson(),'host':'203.0.113.1',
     'profile':fixture(1).profile.replaceAll('node1.example','203.0.113.1')});
   final withoutDns=await CandidateLab(FailedDnsHost(),probe:BlockedControlProbe(),recovery:true).run(
@@ -320,6 +369,7 @@ Future<void> main() async {
   await rotationIntegration();
   await raceAndValidation();
   await resolveCacheIntegration();
+  await stableAttemptOrder();
   await firstWinsLab();
   await stalledTlsRegression();
   final candidates=[fixture(1),fixture(2),fixture(3)];

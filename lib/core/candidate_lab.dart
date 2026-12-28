@@ -11,7 +11,11 @@ import 'resolve_cache.dart';
 import 'selection_policy.dart';
 
 class CandidateResult {
-  const CandidateResult(this.server, this.latencyMs, this.speeds, this.error);
+  const CandidateResult(this.server, this.latencyMs, this.speeds, this.error, {this.terminalFailure = false});
+  /// Only malformed profiles are terminal. Resolver failures are inconclusive:
+  /// the native tunnel engine may resolve the hostname through another path.
+  /// HTTPS failures are also inconclusive and remain fallback candidates.
+  final bool terminalFailure;
   final VpnServer server;
   final int? latencyMs;
   final List<int> speeds;
@@ -187,8 +191,6 @@ class CandidateLab {
           if(live()) await group(servers.sublist(middle));
           return;
         }
-        await onAttempt?.call(servers);
-        if(!live()) return;
         update('Разрешение адресов: ${servers.length} кандидата');
         final entries=<({VpnServer server,String endpoint,int port})>[];
         await Future.wait(servers.map((s) async {
@@ -196,26 +198,51 @@ class CandidateLab {
             ProxyProfile.parse(s.profile);
           } catch(e) {
             // An unparsable profile is rejected here, before it can cost a core start.
-            if(live()) record(CandidateResult(s,null,[], 'Профиль не разобран: ${e.runtimeType}'));
+            if(live()) record(CandidateResult(s,null,[], 'Профиль не разобран: ${e.runtimeType}', terminalFailure:true));
             return;
           }
           try {
             final literal = InternetAddress.tryParse(s.host);
+            final dnsTimeoutSeconds = fastFirst ? 2 : recovery ? 2 : 5;
             final endpoint = literal?.address ?? await (resolveCache?.resolve(resolveScope, s.host, host.resolveCandidate) ?? host.resolveCandidate(s.host))
-                .timeout(Duration(seconds:recovery ? 2 : 5));
+                .timeout(Duration(seconds:dnsTimeoutSeconds));
             final reservation=await ServerSocket.bind(InternetAddress.loopbackIPv4,0);
             final port=reservation.port;await reservation.close();
             if(live()) entries.add((server:s,endpoint:endpoint,port:port));
           } catch(e) {if(live()) record(CandidateResult(s,null,[], 'Разрешение адреса: ${e.runtimeType}'));}
         }));
         if(entries.isEmpty || !live() || !await validRoute()) return;
+        // DNS/profile failures never reached the candidate core and must not
+        // consume search rotation or be marked as attempted. Keep the original
+        // queue order despite asynchronous address resolution.
+        entries.sort((a,b) => servers.indexOf(a.server).compareTo(servers.indexOf(b.server)));
         try {
           update('Запуск проверочных прокси: ${entries.length} кандидата');
+          final startupRemaining = budget - clock.elapsed;
+          final startupTimeout = fastFirst
+              ? (startupRemaining > Duration.zero ? startupRemaining : const Duration(milliseconds:1))
+              : const Duration(seconds:8);
           await host.startCandidates(jsonEncode(CandidateConfig.build([
-            for(final e in entries) (profile:e.server.profile,endpoint:e.endpoint,port:e.port)]))).timeout(const Duration(seconds:8));
+            for(final e in entries) (profile:e.server.profile,endpoint:e.endpoint,port:e.port)]))).timeout(startupTimeout);
+          if(!live()) { await _stop(); return; }
+          // Mark only after the core accepted the candidate configuration. A
+          // local Xray startup failure is not a server attempt and must not
+          // consume this profile's rotation slot.
+          await onAttempt?.call(entries.map((entry) => entry.server).toList());
+          if(!live()) return;
         } catch(e) {
           await _stop();
-          if(e is TimeoutException) throw StateError('Проверочный Xray не ответил вовремя; запуск VPN отменён');
+          if(e is TimeoutException) {
+            // A candidate-proxy core timeout is a local screening failure,
+            // not a reason to abort the entire VPN search. Let the caller
+            // continue with the original ranked tunnel queue.
+            if(live()) {
+              for(final server in servers) {
+                record(CandidateResult(server,null,[], 'Проверочный Xray не запустился вовремя'));
+              }
+            }
+            return;
+          }
           if(servers.length>1) {
             // A native rejection can still be isolated by halving the batch.
             final middle=servers.length~/2;

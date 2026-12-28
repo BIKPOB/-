@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 & "$PSScriptRoot/test_network.ps1"
 $engines=Join-Path (Resolve-Path $Bundle) 'engines'
 $probe=Join-Path $engines 'network.ps1'
+if(!(Test-Path (Join-Path $engines 'QuietVpnWlanApi.dll'))){throw 'Compiled WLAN metadata helper missing from installer bundle'}
 & $probe -Operation check
 & $probe -Operation network
 $config=Join-Path $env:RUNNER_TEMP 'quiet-xray-smoke.json'
@@ -10,7 +11,7 @@ $config=Join-Path $env:RUNNER_TEMP 'quiet-xray-smoke.json'
 @{
  log=@{loglevel='warning'}
  inbounds=@(@{tag='tun';protocol='tun';settings=@{
-  name='QuietVPN-Xray';mtu=1280;gateway=@('172.29.211.1/30','fd7a:115c:a1e0::1/126');dns=@('1.1.1.1');
+  name='QuietVPN-Xray';mtu=1280;gateway=@('172.29.211.1/30','3fff::1/126');dns=@('1.1.1.1');
   autoSystemRoutingTable=@('0.0.0.0/0','::/0');autoOutboundsInterface='auto';autoSystemWfpBlockLeak=@('dns','misconfigtun')
  }})
  outbounds=@(@{tag='proxy';protocol='freedom';settings=@{}})
@@ -30,8 +31,17 @@ try {
  }
  if(!$ready){throw 'Xray TUN interface/routes not ready'}
  $env:QUIET_TUNNEL_ADDRESS=$info.address
+ $beforeCounters=(& $probe -Operation tunnel -Alias QuietVPN-Xray | ConvertFrom-Json)
+ $beforeReceived=if($null -ne $beforeCounters.received){[long]$beforeCounters.received}else{[long]0}
+ $beforeSent=if($null -ne $beforeCounters.sent){[long]$beforeCounters.sent}else{[long]0}
  dart run tools/windows/live_probe.dart
  if($LASTEXITCODE -ne 0){throw 'Bound DNS/HTTPS probe test failed'}
+ $afterCounters=(& $probe -Operation tunnel -Alias QuietVPN-Xray | ConvertFrom-Json)
+ $afterReceived=if($null -ne $afterCounters.received){[long]$afterCounters.received}else{[long]0}
+ $afterSent=if($null -ne $afterCounters.sent){[long]$afterCounters.sent}else{[long]0}
+ if(($afterReceived -le $beforeReceived) -and ($afterSent -le $beforeSent)){
+  throw 'VPN adapter byte counters did not increase during bound HTTPS/download traffic'
+ }
 } finally {
  if($p -and !$p.HasExited){Stop-Process -Id $p.Id -Force; $p.WaitForExit()}
  & $probe -Operation cleanup

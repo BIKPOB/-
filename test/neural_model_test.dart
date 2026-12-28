@@ -26,6 +26,26 @@ void main() {
     expect(bad.predict(features), lessThan(.35));
   });
 
+  test('training sample count tracks observations, not optimizer steps', () {
+    final model = NeuralModel();
+    final features = {NeuralModel.index('proto:vless'): 1.0};
+    model.train(features, .9, steps: 3);
+    model.train(features, .1, steps: 1);
+    expect(model.trainingSamples, 2);
+    final restored = NeuralModel.fromJson(model.toJson())!;
+    expect(restored.trainingSamples, 2);
+  });
+
+  test('legacy weights retain their values with conservative initial confidence', () {
+    final model = NeuralModel();
+    final features = {NeuralModel.index('proto:vless'): 1.0};
+    model.train(features, .9);
+    final legacy = model.toJson()..remove('trainingSamples');
+    final restored = NeuralModel.fromJson(legacy)!;
+    expect(restored.trainingSamples, 1);
+    expect(restored.predict(features), closeTo(model.predict(features), 1e-12));
+  });
+
   test('weights round-trip without storing feature text', () {
     final model = NeuralModel();
     final features = {NeuralModel.index('private-sni.example'): 1.0};

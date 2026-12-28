@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:quiet_vpn/core/network_access.dart';
 import 'package:quiet_vpn/core/traffic.dart';
@@ -36,6 +37,9 @@ class MemoryProfiles extends ProfileStore {
   @override Future<void> saveSelector(String value) async { selector = value; }
   @override Future<String?> loadProtocolHealth() async => protocolHealth;
   @override Future<void> saveProtocolHealth(String value) async { protocolHealth = value; }
+  @override Future<void> clearLearningData() async {
+    selector = null; attempts = null; networkLab = null; protocolHealth = null;
+  }
   @override Future<void> save(List<VpnServer> servers) async {}
   @override Future<Credentials?> credentials(String id) async => null;
 }
@@ -146,6 +150,11 @@ class HttpsOnlyQuickEngine extends ProxyLabEngine implements QuickProbeSupport {
     controller.add(const EngineEvent(ConnectionState.connected,
       'HTTPS через Xray подтверждён', false, null, null, true));
   }
+}
+class MobileLabEngine extends WireGuardHealthEngine {
+  MobileLabEngine(this.context);
+  final NetworkContext context;
+  @override Future<NetworkContext> readNetwork() async => context;
 }
 class HealthLabFixture extends CandidateLab {
   HealthLabFixture(super.host);
@@ -265,6 +274,13 @@ class ReserveEngine extends DesktopSpeedEngine implements ReserveCandidateHost, 
   @override Future<void> startReserveCandidates(String configuration) async {}
   @override Future<void> stopCandidates() async {}
 }
+class TrafficUiEngine extends ReserveEngine {
+  int reads = 0;
+  @override Future<TrafficCounters?> readTraffic() async {
+    reads++;
+    return TrafficCounters(reads * 4096, reads * 2048);
+  }
+}
 mixin WindowsReserveHandover on ReserveEngine implements NativeHandoverHost, TrafficGateHost {
   bool _gateActive = false, _nativeCancelled = false;
   @override bool get trafficGateActive => _gateActive;
@@ -377,6 +393,64 @@ class StalledSearchEngine extends ControlledEngine {
   @override Future<void> connect(VpnServer server, Credentials? credentials) async { connects++; }
 }
 void main() {
+  test('legacy network lab keys migrate without losing the same-network analysis', () async {
+    const context = NetworkContext(type:'mobile', session:'mobile-session',
+      operator:'25002', simOperator:'25002', roaming:false);
+    final rawKey = context.environmentKey;
+    final analysis = NetworkAnalysis(rawKey, DateTime.now(), 3, [12,14,13],
+      true, true, const [], session:context.session);
+    final profiles = MemoryProfiles()
+      ..networkLab = jsonEncode({
+        'dpi': {rawKey: {'key':rawKey, 'time':DateTime.now().millisecondsSinceEpoch,
+          'verdict':'open', 'outcomes':{'www.google.com':'passed'}}},
+        'analyses': [analysis.toJson()],
+      })
+      ..protocolHealth = jsonEncode({
+        'networkKey':rawKey, 'savedAt':DateTime.now().toIso8601String(), 'entries':{},
+      });
+    final engine = MobileLabEngine(context);
+    final vm = VpnViewModel(engine, profiles, ServerMonitor(),
+      baselineMonitor:IdleBaselineMonitor(),
+      catalogLoader:()async=>const PublicCatalogResult([],false,0));
+    try {
+      await vm.initialize();
+      final persisted = jsonDecode(profiles.networkLab!) as Map<String,dynamic>;
+      final storedKey = context.persistedEnvironmentKey;
+      expect((persisted['dpi'] as Map).keys.single, storedKey);
+      expect((persisted['dpi'] as Map)[storedKey]['key'], storedKey);
+      expect((persisted['analyses'] as List).single['key'], storedKey);
+      expect(profiles.networkLab, isNot(contains('25002')));
+      final health = jsonDecode(profiles.protocolHealth!) as Map<String,dynamic>;
+      expect(health['networkKey'], storedKey);
+      expect(profiles.protocolHealth, isNot(contains('25002')));
+      expect(vm.networkAnalysis, isNotNull,
+        reason:'The existing same-network analysis should survive key migration');
+    } finally {
+      vm.dispose();
+      await engine.dispose();
+    }
+  });
+
+  test('live throughput is sampled while Smart Idle is disabled', () async {
+    final engine = TrafficUiEngine();
+    final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(),
+      baselineMonitor: IdleBaselineMonitor(),
+      catalogLoader: () async => const PublicCatalogResult([], false, 0));
+    try {
+      await vm.initialize();
+      vm.select(server.id);
+      await vm.connect(null);
+      await Future<void>.delayed(const Duration(milliseconds: 2300));
+      expect(engine.reads, greaterThanOrEqualTo(2));
+      expect(vm.traffic.download, greaterThan(0));
+      expect(vm.traffic.upload, greaterThan(0));
+      await vm.disconnect();
+    } finally {
+      vm.dispose();
+      await engine.dispose();
+    }
+  });
+
   test('deep recovery preserves first HTTPS tunnel without speed download or reconnect', () async {
     final engine=HttpsOnlyQuickEngine(), access=CountingAccessMonitor();
     final profiles=MemoryProfiles();
@@ -852,6 +926,39 @@ void main() {
       expect(vm.internetVerified, isFalse);
     } finally { vm.dispose(); await engine.dispose(); }
   });
+  test('learning reset clears persisted and in-memory evidence but preserves profiles and preferences', () async {
+    final engine = ControlledEngine();
+    final profiles = MemoryProfiles()
+      ..selector = '{"version":4,"journal":[],"history":{},"samples":0}'
+      ..attempts = 'old attempt diagnostics'
+      ..protocolHealth = '{"networkKey":"wifi","entries":{}}'
+      ..networkLab = '{"adaptiveRankingEnabled":false,"features":{"old":1},"recoveryHistory":[{"old":true}],"searchMetrics":[{"attempted":true}],"dpi":{"old":true},"analyses":[],"rotation":{"old":true}}';
+    final vm = VpnViewModel(engine, profiles, ServerMonitor(),
+      catalogLoader: () async => const PublicCatalogResult([], false, 0),
+      networkReader: () async => 'wifi',
+      baselineMonitor: IdleBaselineMonitor());
+    try {
+      await vm.initialize();
+      expect(vm.searchMetrics, hasLength(1));
+      expect(vm.servers, hasLength(1));
+      await vm.resetLearning();
+
+      expect(vm.learningSamples, 0);
+      expect(vm.learningJournal, isEmpty);
+      expect(vm.searchMetrics, isEmpty);
+      expect(vm.autoAttemptReports, isEmpty);
+      expect(vm.adaptiveRankingEnabled, isFalse);
+      expect(vm.servers, hasLength(1), reason: 'Imported VPN profiles must survive learning reset');
+      expect(profiles.selector, isNull);
+      expect(profiles.attempts, isNull);
+      expect(profiles.protocolHealth, isNull);
+      expect(profiles.networkLab, contains('"adaptiveRankingEnabled":false'));
+      for (final staleKey in ['features', 'recoveryHistory', 'searchMetrics', 'dpi', 'analyses', 'rotation']) {
+        expect(profiles.networkLab, isNot(contains('"$staleKey"')));
+      }
+    } finally { vm.dispose(); await engine.dispose(); }
+  });
+
   test('manual disconnect is allowed while native connect is pending', () async {
     final engine = ControlledEngine();
     final vm = VpnViewModel(engine, MemoryProfiles(), ServerMonitor(),

@@ -6,6 +6,38 @@ import 'package:quiet_vpn/core/network_context.dart';
 const server = VpnServer(id: 'test', name: 'test', country: '', countryCode: '', host: 'example.com',
   port: 443, transport: 'tcp', profile: 'secret-profile', source: 'test', protocol: 'vless');
 void main() {
+  test('persisted scope keys are hashed and legacy raw keys migrate', () {
+    final selector = AdaptiveSelector();
+    const mobile = NetworkContext(type:'mobile', session:'test-session',
+      operator:'25002', simOperator:'25002', roaming:false);
+    selector.observe(server, 'mobile', 50, success:true, context:mobile);
+    final encoded = selector.encode();
+    expect(encoded, isNot(contains('25002')));
+    expect(encoded, isNot(contains('mobile|')));
+    final json = jsonDecode(encoded) as Map<String, dynamic>;
+    final models = json['scopeModels'] as Map<String, dynamic>;
+    expect(models.keys.single, matches(RegExp(r'^[0-9a-f]{64}$')));
+    final legacy = Map<String, dynamic>.from(json)
+      ..['scopeModels'] = {'mobile|25002|25002|home': models.values.single};
+    final restored = AdaptiveSelector.decode(jsonEncode(legacy));
+    expect(restored.scopeModelConfidence(mobile), greaterThan(0));
+    expect(restored.encode(), isNot(contains('25002')));
+  });
+
+  test('network-scoped neural models survive more than the former 32-scope cap', () {
+    final selector = AdaptiveSelector();
+    for (var i = 0; i < 40; i++) {
+      final context = NetworkContext(type:'wifi', session:'session-$i',
+        historyKey:'router-$i', wifiMhz:2412);
+      selector.observe(server, 'wifi', 50, success:true, context:context);
+    }
+    expect(selector.scopeModels.length, 40);
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.scopeModels.length, 40);
+    final first = NetworkContext(type:'wifi', session:'reconnected',
+      historyKey:'router-0', wifiMhz:2412);
+    expect(restored.scopeModelConfidence(first), greaterThan(0));
+  });
   test('network-limited outcome preserves proven history and source estimate', () {
     final model=AdaptiveSelector();
     const network=NetworkContext(type:'mobile',session:'lte');
@@ -46,16 +78,21 @@ void main() {
     expect(restored.recentSpeed(server, wifi), 90000);
     expect(restored.score(server, 'wifi', 50), model.score(server, 'wifi', 50));
   });
-  test('seven-day proof is reused across sessions with weaker cross-network weight', () {
+  test('seven-day proof survives reconnects but never becomes cross-network priority', () {
     final model = AdaptiveSelector();
-    const wifi = NetworkContext(type:'wifi', session:'home');
-    const anotherWifi = NetworkContext(type:'wifi', session:'work');
-    const mobile = NetworkContext(type:'mobile', session:'lte');
+    const wifi = NetworkContext(type:'wifi', session:'home', historyKey:'home-router');
+    const wifiReconnect = NetworkContext(type:'wifi', session:'new-session', historyKey:'home-router');
+    const anotherWifi = NetworkContext(type:'wifi', session:'work', historyKey:'work-router');
+    const mobile = NetworkContext(type:'mobile', session:'lte',
+      operator:'25002', simOperator:'25002', roaming:false);
     final now = DateTime.utc(2026, 11, 9, 12);
     model.record(server, wifi, 'usable', now:now); // actual VPN HTTPS proof, speed unknown
     expect(model.workedBefore(server, wifi, now:now), isTrue);
-    expect(model.workedBefore(server, anotherWifi, now:now), isTrue);
-    expect(model.workedBefore(server, mobile, now:now), isTrue);
+    expect(model.workedBefore(server, wifiReconnect, now:now), isTrue,
+      reason:'A new session on the same learning scope must retain proven history');
+    expect(model.workedBefore(server, anotherWifi, now:now), isFalse);
+    expect(model.workedBefore(server, mobile, now:now), isFalse,
+      reason:'Wi-Fi success is not proof of mobile availability');
     expect(model.experienceScore(server, wifi, now:now),
       greaterThan(model.experienceScore(server, anotherWifi, now:now)));
     expect(model.experienceScore(server, anotherWifi, now:now),
@@ -65,13 +102,18 @@ void main() {
     expect(model.workedBefore(server, wifi, now:now), isTrue);
     model.record(server, wifi, 'unconfirmed', now:now);
     expect(model.workedBefore(server, wifi, now:now), isFalse);
-    expect(model.workedBefore(server, wifi,
+    expect(model.workedBefore(server, wifiReconnect,
       now:now.add(const Duration(minutes:11))), isTrue);
     expect(model.workedBefore(server, wifi,
       now:now.add(const Duration(days:8))), isFalse);
     final saved = model.encode();
     expect(saved, isNot(contains('secret-profile')));
-    expect(AdaptiveSelector.decode(saved).workedBefore(server, anotherWifi, now:now), isTrue);
+    final restored = AdaptiveSelector.decode(saved);
+    expect(restored.workedBefore(server, wifiReconnect, now:now), isFalse,
+      reason:'A fresh failure on the same learning scope also applies after reconnect');
+    expect(restored.workedBefore(server, wifiReconnect,
+      now:now.add(const Duration(minutes:11))), isTrue);
+    expect(restored.workedBefore(server, anotherWifi, now:now), isFalse);
   });
   test('learned verified VPN survives a full diagnostic journal and restart', () {
     final model = AdaptiveSelector();
@@ -158,6 +200,38 @@ void main() {
     model.journal.last['time'] = now.toIso8601String();
     expect(model.recentSpeed(server, wifi, now: now), 0);
   });
+  test('new network scopes ramp neural influence with local evidence', () {
+    final selector = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi', session: 'home', historyKey: 'home-net', wifiMhz: 5180);
+    expect(selector.scopeModelConfidence(wifi), 0);
+    selector.observe(server, 'wifi', 50, success: true, context: wifi, reward: .9);
+    expect(selector.scopeModelConfidence(wifi), closeTo(.2, 1e-12));
+    for (var i = 0; i < 4; i++) {
+      selector.observe(server, 'wifi', 50, success: true, context: wifi, reward: .9);
+    }
+    expect(selector.scopeModelConfidence(wifi), 1);
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.scopeModelConfidence(wifi), 1);
+  });
+
+  test('contextual outcomes also update only the weak pooled prior', () {
+    final selector = AdaptiveSelector();
+    const wifi = NetworkContext(type:'wifi', session:'home', historyKey:'router-home', wifiMhz:5180);
+    const mobile = NetworkContext(type:'mobile', session:'lte-a', operator:'25002');
+    expect(selector.model.trainingSamples, 0);
+    selector.observe(server, 'wifi', 55, success:true, context:wifi, reward:.9);
+    expect(selector.model.trainingSamples, 1);
+    expect(selector.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
+    selector.observe(server, 'mobile', 90, success:false, context:mobile, reward:.1);
+    expect(selector.model.trainingSamples, 2);
+    expect(selector.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
+    expect(selector.scopeModels[NetworkContext.persistedKey(mobile.sourceLearningScope)]!.trainingSamples, 1);
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.model.trainingSamples, 2);
+    expect(restored.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
+    expect(restored.scopeModels[NetworkContext.persistedKey(mobile.sourceLearningScope)]!.trainingSamples, 1);
+  });
+
   test('quality reward ranks measured fast outcomes over measured slow outcomes', () {
     final fast = AdaptiveSelector(), slow = AdaptiveSelector();
     for (var i = 0; i < 30; i++) {
@@ -264,5 +338,65 @@ void main() {
     expect(restored.recentSpeed(server, wifi, now: DateTime.utc(2026, 12, 15, 12)), 120000);
   });
 
-}
+  test('neural forecasts are isolated by Wi-Fi band and shared across mobile sessions per carrier', () {
+    final selector = AdaptiveSelector();
+    const wifi24 = NetworkContext(type:'wifi', session:'boot-a', historyKey:'router-a', wifiMhz:2412);
+    const wifi5 = NetworkContext(type:'wifi', session:'boot-b', historyKey:'router-a', wifiMhz:5180);
+    for (var i = 0; i < 36; i++) {
+      selector.observe(server, 'wifi', 60, success:true, context:wifi24, reward:.95);
+    }
+    final trainedWifi = selector.score(server, 'wifi', 60, context:wifi24);
+    final otherBand = selector.score(server, 'wifi', 60, context:wifi5);
+    expect(trainedWifi, greaterThan(otherBand));
 
+    const mobileA = NetworkContext(type:'mobile', session:'mobile-a',
+      operator:'25002', simOperator:'25002', roaming:false, radio:13);
+    const mobileReconnect = NetworkContext(type:'mobile', session:'mobile-b',
+      operator:'25002', simOperator:'25002', roaming:false, radio:13);
+    const otherCarrier = NetworkContext(type:'mobile', session:'mobile-c',
+      operator:'25020', simOperator:'25020', roaming:false, radio:13);
+    for (var i = 0; i < 36; i++) {
+      selector.observe(server, 'mobile', 70, success:true, context:mobileA, reward:.95);
+    }
+    final sameCarrier = selector.score(server, 'mobile', 70, context:mobileReconnect);
+    final differentCarrier = selector.score(server, 'mobile', 70, context:otherCarrier);
+    expect(sameCarrier, greaterThan(differentCarrier));
+
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.scopeModels.length, 2);
+    expect(restored.score(server, 'mobile', 70, context:mobileReconnect),
+      closeTo(sameCarrier, .000001));
+    expect(restored.score(server, 'mobile', 70, context:otherCarrier),
+      closeTo(differentCarrier, .000001));
+  });
+
+  test('speed forecast uses conservative repeated full-tunnel samples only', () {
+    final model = AdaptiveSelector();
+    const wifi = NetworkContext(type:'wifi', session:'home');
+    const mobile = NetworkContext(type:'mobile', session:'lte');
+    final now = DateTime.utc(2026, 12, 16);
+    model.record(server, wifi, 'usable', speed:400000, now:now);
+    model.record(server, wifi, 'verified', speed:600000, now:now.add(const Duration(minutes:1)));
+    model.record(server, wifi, 'usable', speed:800000, now:now.add(const Duration(minutes:2)));
+    // A faster proxy-only result is not evidence of full-TUN throughput.
+    model.record(server, wifi, 'proxy_verified', speed:5000000, now:now.add(const Duration(minutes:3)));
+    model.record(server, mobile, 'usable', speed:9000000, now:now.add(const Duration(minutes:4)));
+    final forecast = model.speedForecast(server, wifi, now:now.add(const Duration(minutes:5)));
+    expect(forecast.samples, 3);
+    expect(forecast.median, 600000);
+    expect(forecast.lowerBound, 400000);
+    expect(forecast.stability, closeTo(.5, .001));
+    expect(forecast.confidence, 1);
+    expect(model.recentSpeed(server, wifi, now:now.add(const Duration(minutes:5))), 800000);
+  });
+
+  test('proxy-only speed does not become a full-tunnel speed forecast', () {
+    final model = AdaptiveSelector();
+    const wifi = NetworkContext(type:'wifi');
+    model.record(server, wifi, 'proxy_verified', speed:9000000);
+    expect(model.speedForecast(server, wifi).samples, 0);
+    expect(model.recentSpeed(server, wifi), 0);
+  });
+
+
+}

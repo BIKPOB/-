@@ -1,11 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 /// Data-only rules. Remote values cannot add targets, keys or routing commands.
 class SelectionPolicy {
   const SelectionPolicy({this.version=3,this.fastCandidates=48,this.deepCandidates=96,
     this.fastSeconds=45,this.deepSeconds=100});
   final int version,fastCandidates,deepCandidates,fastSeconds,deepSeconds;
+
+  /// Cap proxy-only first-win screening so a 15s quick search can still make
+  /// two 5s attempts that verify the complete VPN tunnel.
+  static int quickFirstWinsSeconds(int remainingSeconds) =>
+      math.min(4, math.max(1, remainingSeconds - 10));
   static SelectionPolicy parse(String text) {
     final m=jsonDecode(text) as Map;
     int bounded(String k,int low,int high) {
