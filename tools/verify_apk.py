@@ -61,10 +61,14 @@ directory = next(
     p for p in build_tools
     if (p / "apksigner").is_file() and (p / "aapt").is_file()
 )
-signature = subprocess.check_output(
+signature_result = subprocess.run(
     [str(directory / "apksigner"), "verify", "--verbose", "--print-certs", str(apk)],
     text=True,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    check=True,
 )
+signature = signature_result.stdout
 metadata = subprocess.check_output(
     [str(directory / "aapt"), "dump", "badging", str(apk)],
     text=True,
@@ -84,10 +88,15 @@ if os.environ.get("REQUIRE_RELEASE_SIGNING", "").lower() == "true":
         "Embedded publisher certificate SHA-256 is missing or malformed."
     )
     match = re.search(
-        r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F:]+)",
+        r"(?im)^\s*Signer\s+#1\s+certificate\s+SHA-256\s+digest:\s*"
+        r"([0-9a-fA-F:]{64,95})\s*$",
         signature,
     )
-    assert match, "Could not read the APK signer SHA-256 fingerprint."
+    if not match:
+        raise AssertionError(
+            "Could not read the APK signer SHA-256 fingerprint. "
+            f"apksigner output: {signature!r}"
+        )
     actual_fingerprint = match.group(1).replace(":", "").lower()
     assert actual_fingerprint == expected_fingerprint, (
         f"APK signer fingerprint mismatch: expected {expected_fingerprint}, "
