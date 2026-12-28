@@ -1092,7 +1092,13 @@ class VpnViewModel extends ChangeNotifier {
         latency.addAll(await _autoMonitor.sample(unavailable));
         if (cancelled()) return;
       }
-      if (!context.sameConnection(await _network())) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
+      final afterPreflight = await _network();
+      if (!context.sameConnection(afterPreflight)) {
+        final reason = context.connectionChangeSummary(afterPreflight);
+        autoStatus = 'Сеть изменилась — запустите подбор заново · $reason';
+        autoAttemptReports.add('Контроль сети после предварительной проверки: $reason');
+        return;
+      }
       if (cancelled()) return;
       final preflightRejected = widePrefilter
           ? ConnectionStrategy.tcpPreflightFailures(candidates, latency)
@@ -1259,7 +1265,7 @@ class VpnViewModel extends ChangeNotifier {
       searchProgress.total = ordered.length;
       searchProgress.completed = 0;
       final finalists = <({VpnServer server, double utility, int speed, bool qualified})>[];
-      autoPlan = '${_selectionTarget == null && !_requiresSpeed ? '' : 'Цель скорости: ${(targetBytesPerSecond * 8 / 1000000).toStringAsFixed(1)} Мбит/с · '}${deep ? 'Глубокий' : 'Быстрый'} подбор · план: ${ordered.map((s) => s.protocol).join(' → ')}';
+      autoPlan = '${_selectionTarget == null && !_requiresSpeed ? '' : 'Цель скорости: ${(targetBytesPerSecond * 8 / 1000000).toStringAsFixed(1)} Мбит/с · '}${deep ? 'Глубокий' : 'Быстрый'} подбор · очередь: ${ordered.length} · план: ${ordered.map((s) => s.protocol).join(' → ')}';
       autoAttemptReports.add(autoPlan);
       // Give all eight tunnel attempts their own time after proxy screening.
       final searchClock = Stopwatch()..start();
@@ -1273,11 +1279,18 @@ class VpnViewModel extends ChangeNotifier {
           break;
         }
         if (deep && finalists.where((candidate) => !_requiresSpeed || candidate.qualified).length >= 2) break;
-        if (!context.sameConnection(await _network())) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
+        final beforeAttempt = await _network();
+        if (!context.sameConnection(beforeAttempt)) {
+          final reason = context.connectionChangeSummary(beforeAttempt);
+          autoStatus = 'Сеть изменилась — запуск остановлен · $reason';
+          autoAttemptReports.add('Контроль сети перед попыткой $attempt: $reason');
+          return;
+        }
         if (cancelled()) return;
         await attempted([server]);
         if (cancelled()) return;
         attempt++;
+        final attemptClock = Stopwatch()..start();
         autoStatus = 'ИИ-подбор: попытка $attempt/${ordered.length} · ${server.protocol} · подключение и проверка'; _notify();
         await importProfile(server.profile, server.name, 'ИИ-подбор · ${server.source}', updateFilter: false);
         if (cancelled()) return;
@@ -1302,6 +1315,7 @@ class VpnViewModel extends ChangeNotifier {
         while (!cancelled() && (state == ConnectionState.connecting || _stopping) && DateTime.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
+        autoAttemptReports.add('Время попытки $attempt: ${attemptClock.elapsed.inSeconds} с · остаток бюджета: ${max(0, budget.inSeconds - searchClock.elapsed.inSeconds)} с');
         if (cancelled()) { if (_nativeNeedsStop) await disconnect(); return; }
         final duringVpn = await _network();
         final sameNetwork = context.sameConnection(duringVpn);
@@ -1426,7 +1440,12 @@ class VpnViewModel extends ChangeNotifier {
         // For failed candidates compare after teardown, before starting the next one.
         final afterVpn = await _network();
         if (cancelled()) return;
-        if (!context.sameConnection(afterVpn)) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
+        if (!context.sameConnection(afterVpn)) {
+          final reason = context.connectionChangeSummary(afterVpn);
+          autoStatus = 'Сеть изменилась — запуск остановлен · $reason';
+          autoAttemptReports.add('Контроль сети после отключения кандидата $attempt: $reason');
+          return;
+        }
         // An unknown launch/probe failure is not a negative server training label.
         if (!sameNetwork) await _remember(server, context, null, 'network_uncertain');
       }
