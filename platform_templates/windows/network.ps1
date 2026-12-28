@@ -130,11 +130,13 @@ switch ($Operation) {
    $ipConfig.IPv4Address | ForEach-Object { "4:$($_.PrefixLength)" }
    $ipConfig.IPv6Address | ForEach-Object { "6:$($_.PrefixLength)" }
   ) | Where-Object { $_ } | Sort-Object
-  $session=if($type -eq 'ethernet') {
+  # Keep the legacy learning/session key byte-for-byte stable so existing
+  # Windows training data remains addressable. Use a separate cancellation
+  # identity that ignores transient Ethernet profile/DNS refreshes.
+  $session=Get-NetworkFingerprint ([string]$a.InterfaceGuid) ([string]$profile.Name) ($gateways -join ',') ($dns -join ',') ($prefixes -join ',')
+  $connectionIdentity=if($type -eq 'ethernet') {
    Get-EthernetFingerprint ([string]$a.InterfaceGuid) ($gateways -join ',') ($prefixes -join ',')
-  } else {
-   Get-NetworkFingerprint ([string]$a.InterfaceGuid) ([string]$profile.Name) ($gateways -join ',') ($dns -join ',') ($prefixes -join ',')
-  }
+  } else {$session}
   # Inspect routes, not merely the presence of an Up virtual adapter.
   $virtual=@(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and !$_.HardwareInterface })
   $external=@(Get-NetRoute -ErrorAction Stop | Where-Object { $_.InterfaceIndex -in $virtual.ifIndex -and !(Test-LocalOnlyPrefix $_.DestinationPrefix) })
@@ -145,7 +147,7 @@ switch ($Operation) {
   $wifiMhz=if($type -eq 'wifi'){Get-WifiCenterFrequency (Get-WifiChannel ([guid]$a.InterfaceGuid))}else{$null}
   $linkMbps=[int]([double]$a.ReceiveLinkSpeed / 1000000)
   if($linkMbps -le 0){$linkMbps=$null}
-  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;wifiMhz=$wifiMhz;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
+  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;connectionIdentity=$connectionIdentity;wifiMhz=$wifiMhz;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
  }
  'tunnel' {
   $a=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
