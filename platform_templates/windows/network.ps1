@@ -97,7 +97,7 @@ switch ($Operation) {
     throw "Wrong Wi-Fi frequency for channel $($case.channel): $actual"
    }
   }
-  @{admin=$true;wlanHelper=$true;fingerprint=$true} | ConvertTo-Json -Compress
+  @{admin=$true;wlanHelper=$true;fingerprint=$true;wintunIdentity=$true} | ConvertTo-Json -Compress
  }
  'prepare' {
   New-Item -ItemType Directory -Force -Path $Path | Out-Null
