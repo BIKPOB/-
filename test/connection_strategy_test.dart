@@ -5,6 +5,22 @@ import 'package:quiet_vpn/core/xray_failure.dart';
 import 'package:quiet_vpn/data/public_catalog.dart';
 
 void main() {
+  test('quick tunnel budget adapts to verified RTT without exceeding search deadline', () {
+    expect(ConnectionStrategy.quickAttemptBudget(null, const Duration(seconds: 15)),
+      const Duration(seconds: 5));
+    expect(ConnectionStrategy.quickAttemptBudget(100, const Duration(seconds: 15)),
+      const Duration(seconds: 5));
+    expect(ConnectionStrategy.quickAttemptBudget(300, const Duration(seconds: 15)),
+      const Duration(seconds: 8));
+    expect(ConnectionStrategy.quickAttemptBudget(650, const Duration(seconds: 15)),
+      const Duration(seconds: 9));
+    expect(ConnectionStrategy.quickAttemptBudget(1200, const Duration(seconds: 15)),
+      const Duration(seconds: 10));
+    expect(ConnectionStrategy.quickAttemptBudget(1200, const Duration(seconds: 4)),
+      const Duration(seconds: 4));
+    expect(ConnectionStrategy.quickAttemptBudget(-1, const Duration(seconds: 15)),
+      const Duration(seconds: 5));
+  });
   test('untried candidates precede failed proxy screens without discarding fallback', () {
     final pool = PublicCatalog.parse([for (var i = 0; i < 10; i++)
       'vless://12345678-1234-1234-1234-123456789abc@node$i.example:443?security=tls'].join('\n')).servers;
