@@ -235,9 +235,10 @@ This addendum supersedes any earlier audit statements below where the implementa
 
 ### Follow-up: Windows network fingerprint when profile names are absent
 
-- The Windows scope fingerprint now includes the adapter GUID, connection-profile name (if present), sorted IPv4/IPv6 default gateways, DNS server addresses and IP prefix lengths before hashing. This keeps two routers distinguishable even if Windows does not return a connection-profile name; raw profile/gateway/DNS values are not returned to Dart or stored in the learning record.
-- The Windows `-Operation check` self-test now verifies deterministic fingerprints and that changing the gateway or DNS changes the hash.
-- This remains an unsalted local SHA-256 pseudonym, not HMAC or encryption. It is also a link fingerprint, not a perfect identity: networks with identical adapter/profile/gateway/DNS/prefix tuples can collide by design. Per-install secret-backed HMAC remains a privacy hardening task.
+- The persisted Windows learning/session fingerprint includes the adapter GUID, connection-profile name (if present), sorted IPv4/IPv6 default gateways, DNS server addresses and IP prefix lengths before hashing. It is intentionally unchanged for existing learning-data compatibility.
+- A separate live `connectionIdentity` is used only for cancellation checks. On Ethernet it hashes adapter GUID + sorted default gateways + IP prefix lengths, omitting DNS/profile values that Windows may refresh while the physical route remains unchanged. Wi-Fi retains its fuller fingerprint so different saved wireless networks remain distinguishable.
+- The Windows `-Operation check` self-test verifies deterministic Wi-Fi/Ethernet fingerprints and the exact deterministic Wintun instance ID used by guarded adapter recovery.
+- Both values are unsalted local SHA-256 pseudonyms, not HMAC or encryption. They are link fingerprints, not perfect identities; per-install secret-backed HMAC remains a privacy hardening task.
 
 
 ### Windows secure-storage dependency audit
