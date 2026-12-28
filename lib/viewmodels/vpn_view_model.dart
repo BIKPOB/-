@@ -1290,7 +1290,14 @@ class VpnViewModel extends ChangeNotifier {
         } else {
           final available = _searchDeadline!.difference(DateTime.now());
           if (available <= Duration.zero) break;
-          await _quickAttempt(Duration(milliseconds:min(5000,available.inMilliseconds)));
+          final measured = serverHealth(server);
+          final verifiedRtt = measured?.protocolVerified == true
+              ? measured?.milliseconds : null;
+          await _quickAttempt(ConnectionStrategy.quickAttemptBudget(
+            verifiedRtt,
+            Duration(milliseconds:min(15000,available.inMilliseconds)),
+            base: quickCandidateAttempt,
+          ));
         }
         if (_localNetworkFailure) {
           autoStatus = 'Подбор остановлен: ошибка выбора базовой сети, серверы не оценивались';
