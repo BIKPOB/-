@@ -168,13 +168,13 @@ switch ($Operation) {
   $instanceId=Get-WintunInstanceId $Alias
   $adapter=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
   $device=Get-PnpDevice -InstanceId $instanceId -ErrorAction SilentlyContinue
-  if(!$adapter -and !$device){
-   @{removed=$false;verified=$true} | ConvertTo-Json -Compress
-   break
-  }
+  $visibleBefore=($null -ne $adapter -or $null -ne $device)
   $pnputil=Join-Path $env:SystemRoot 'System32\pnputil.exe'
   $null=& $pnputil /remove-device $instanceId 2>&1
-  if($LASTEXITCODE -ne 0){throw "Wintun device removal failed ($LASTEXITCODE)"}
+  $removeExit=$LASTEXITCODE
+  # Some orphaned Wintun device objects are absent from PnP enumeration.
+  # A failed pnputil lookup is fatal only when Windows still exposes the adapter.
+  if($removeExit -ne 0 -and $visibleBefore){throw "Wintun device removal failed ($removeExit)"}
   $removed=$false
   for($i=0;$i -lt 40;$i++){
    $adapter=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
@@ -183,7 +183,7 @@ switch ($Operation) {
    Start-Sleep -Milliseconds 250
   }
   if(!$removed){throw 'Wintun orphan removal was not confirmed'}
-  @{removed=$true;verified=$true} | ConvertTo-Json -Compress
+  @{removed=($removeExit -eq 0);visibleBefore=$visibleBefore;verified=$true} | ConvertTo-Json -Compress
  }
  'cleanup' {
   # Touch only the interface owned by this application, never physical adapters.
