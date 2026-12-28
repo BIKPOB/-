@@ -51,6 +51,7 @@ class WindowsProbe {
   int _generation = 0;
   bool _usedDoh = false;
   final List<String> _dnsFailures = [];
+  String _dnsStage = 'DNS';
   String _failure(Object error) => error is SocketException ? 'SocketException, код ОС ${error.osError?.errorCode ?? "нет"}' : error.runtimeType.toString();
   void cancel() { _generation++;
     for (final pending in _quickPending.toList()) {
@@ -113,6 +114,7 @@ class WindowsProbe {
     try { return await _resolveUdp(host, local); } catch (error) {
       _dnsFailures.add('UDP DNS: ${_failure(error)}');
       if (token != _generation) throw const SocketException('Cancelled');
+      _dnsStage = 'TCP DNS 1.1.1.1:53';
       final socket = await Socket.connect(InternetAddress('1.1.1.1'), 53,
           sourceAddress: local, timeout: const Duration(seconds: 2));
       _dnsTcp = socket;
@@ -142,6 +144,7 @@ class WindowsProbe {
       if (token != _generation) throw const SocketException('Cancelled');
       // DNS-over-HTTPS fallback remains bound to the TUN address. It cannot
       // pass using the physical adapter and never disables TLS verification.
+      _dnsStage = 'DoH TCP 1.1.1.1:443';
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
       _doh = client;
       client.findProxy = (_) => 'DIRECT';
@@ -151,6 +154,7 @@ class WindowsProbe {
         final secure = task.socket.then<Socket>((socket) async {
           current = socket;
           try {
+            _dnsStage = 'DoH TLS 1.1.1.1';
             final tls = await SecureSocket.secure(socket, host: '1.1.1.1').timeout(const Duration(seconds: 3));
             current = tls;
             if (token != _generation) { tls.destroy(); throw const SocketException('Cancelled'); }
@@ -163,24 +167,32 @@ class WindowsProbe {
         return await (() async {
           final id = Random.secure().nextInt(65536);
           final encoded = base64Url.encode(query(host, id)).replaceAll('=', '');
+          _dnsStage = 'DoH HTTPS request';
           final request = await client.getUrl(Uri.parse('https://1.1.1.1/dns-query?dns=$encoded'));
           request.followRedirects = false;
           request.headers.set('Accept', 'application/dns-message');
+          _dnsStage = 'DoH HTTPS response';
           final response = await request.close();
-          if (response.statusCode != 200) throw const HttpException('DoH response');
+          if (response.statusCode != 200) throw HttpException('DoH HTTP ${response.statusCode}');
           final bytes = <int>[];
           await for (final chunk in response) {
             bytes.addAll(chunk);
             if (bytes.length > 65535) throw const FormatException('DNS response too large');
           }
+          _dnsStage = 'DoH DNS response parse';
+          final resolved = answer(Uint8List.fromList(bytes), id);
           _usedDoh = true;
-          return answer(Uint8List.fromList(bytes), id);
+          return resolved;
         })().timeout(const Duration(seconds: 5));
+      } catch (error) {
+        _dnsStage = 'DoH failed: ${_failure(error)}';
+        _dnsFailures.add('DoH: ${_failure(error)}');
+        rethrow;
       } finally { client.close(force: true); if (identical(_doh, client)) _doh = null; }
     }
   }
   Future<Map<String, dynamic>> _measureOne(String address, {bool httpsOnly=false, String control='www.gstatic.com'}) async {
-    _usedDoh = false; _dnsFailures.clear();
+    _usedDoh = false; _dnsFailures.clear(); _dnsStage = 'UDP DNS';
     var phase = 'DNS';
     var bytes = 0;
     final token = _generation;
@@ -256,7 +268,7 @@ class WindowsProbe {
           'bytesPerSecond': speed, 'detail': 'Windows VPN: DNS, HTTPS и ${bytes ~/ 1024} КиБ за ${download.elapsedMilliseconds} мс · ${(speed * 8 / 1000000).toStringAsFixed(2)} Мбит/с'};
       })().timeout(const Duration(seconds: 27));
     } catch (e) {
-      return {'delay': -1, 'quality': false, 'detail': 'Проверка через интерфейс VPN: $phase · ${e is HttpException ? e.message : e is SocketException ? 'SocketException · код ОС ${e.osError?.errorCode ?? 'нет'} · ${token != _generation ? 'проверка отменена' : 'ошибка сети'}' : e.runtimeType} · ${clock.elapsedMilliseconds} мс · $bytes байт${_dnsFailures.isEmpty ? '' : ' · ${_dnsFailures.join('; ')} · последний этап DNS: DoH'}'};
+      return {'delay': -1, 'quality': false, 'detail': 'Проверка через интерфейс VPN: $phase · ${e is HttpException ? e.message : e is SocketException ? 'SocketException · код ОС ${e.osError?.errorCode ?? 'нет'} · ${token != _generation ? 'проверка отменена' : 'ошибка сети'}' : e.runtimeType} · ${clock.elapsedMilliseconds} мс · $bytes байт${_dnsFailures.isEmpty ? '' : ' · ${_dnsFailures.join('; ')}'} · этап DNS: $_dnsStage'};
     } finally { client.close(force: true); if (identical(_client, client)) _client = null; }
   }
 }
