@@ -72,6 +72,14 @@ class NetworkContext {
     }
     return session == other.session;
   }
+  String connectionChangeSummary(NetworkContext other) {
+    if (type != other.type) return 'тип сети $type → ${other.type}';
+    final before = connectionIdentity ?? session;
+    final after = other.connectionIdentity ?? other.session;
+    if (before == after) return 'идентификатор маршрута не изменился';
+    String shortKey(String value) => persistedKey(value).substring(0, 8);
+    return 'идентификатор маршрута ${shortKey(before)} → ${shortKey(after)}';
+  }
   List<double> get features => [
     signal == null ? 0 : ((signal! + 100) / 70).clamp(0, 1).toDouble(), signal == null ? 0 : 1,
     downKbps == null ? 0 : (downKbps! / 100000).clamp(0, 1).toDouble(),
