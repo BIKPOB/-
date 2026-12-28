@@ -88,7 +88,7 @@ if os.environ.get("REQUIRE_RELEASE_SIGNING", "").lower() == "true":
         "Embedded publisher certificate SHA-256 is missing or malformed."
     )
     match = re.search(
-        r"(?im)^\s*Signer\s+#1\s+certificate\s+SHA-256\s+digest:\s*"
+        r"(?im)^\s*(?:V2\s+)?Signer(?:\s+#1)?:?\s+certificate\s+SHA-256\s+digest:\s*"
         r"([0-9a-fA-F:]{64,95})\s*$",
         signature,
     )
