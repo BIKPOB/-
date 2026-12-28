@@ -418,7 +418,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
             (code == -9999 ? 'Xray не подтвердил запуск за 25 секунд; ${log.summary}' : 'Xray не запустился; ${log.summary}'));
       }
     } catch (_) {
-      if (p.exitCode == null) {
+      if (identical(_xray, p)) {
         p.kill();
         try { await p.exitCode.timeout(const Duration(seconds: 8)); } catch (_) {}
       }
