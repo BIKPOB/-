@@ -155,8 +155,13 @@ jobs:
         run: |
           # Never publish binaries against a tag that still points to older source.
           # If repository tag protection blocks this update, stop and fix permissions.
-          gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" \
-            -f sha="$SOURCE_SHA" -F force=true
+          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" \
+              -f sha="$SOURCE_SHA" -F force=true
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" -f sha="$SOURCE_SHA"
+          fi
       - name: Publish or refresh versioned release assets
         if: steps.builds.outputs.ready == 'true'
         run: |
