@@ -48,6 +48,18 @@ void main() {
     expect(a.sameConnection(const NetworkContext(type: 'wifi', session: '2')), isFalse);
   });
 
+  test('network change diagnostics expose only short hashes', () {
+    const before = NetworkContext(type:'ethernet', session:'raw-session-one',
+      connectionIdentity:'raw-private-one');
+    const after = NetworkContext(type:'ethernet', session:'raw-session-two',
+      connectionIdentity:'raw-private-two');
+    final summary = before.connectionChangeSummary(after);
+    expect(summary, contains('идентификатор маршрута'));
+    expect(summary, isNot(contains('raw-private-one')));
+    expect(summary, isNot(contains('raw-private-two')));
+    expect(summary, matches(RegExp(r'[0-9a-f]{8} → [0-9a-f]{8}')));
+  });
+
   test('missing and weak signal are distinct and features remain bounded', () {
     const missing = NetworkContext();
     const weak = NetworkContext(signal: -120, downKbps: 10000000, upKbps: -1);
