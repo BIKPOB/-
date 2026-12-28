@@ -433,8 +433,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     try {
       await _startXrayTunnel(config, token);
     } catch (_) {
-      const collision = 'VPN-адаптер или ресурс уже существует';
-      if (token != _epoch || !_log.summary.contains(collision)) rethrow;
+      if (token != _epoch || !_log.hasWintunAdapterCollision) rethrow;
       // Xray's pinned Windows TUN implementation first opens the named Wintun
       // adapter, then creates it. A stale hidden PnP instance can make both
       // operations fail with ERROR_ALREADY_EXISTS. Remove only our exact
