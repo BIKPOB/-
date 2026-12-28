@@ -7,6 +7,19 @@ class ConnectionStrategy {
   static const quickTunnelLimit = 16;
   static const deepTunnelLimit = 32;
 
+  /// Give a high-latency, already HTTPS-verified candidate enough time for
+  /// its tunnel handshake. RTT affects the attempt budget, never eligibility.
+  /// The outer quick-search deadline remains the hard upper bound.
+  static Duration quickAttemptBudget(int? verifiedRttMs, Duration remaining,
+      {Duration base = const Duration(seconds: 5)}) {
+    final rtt = verifiedRttMs != null && verifiedRttMs >= 0
+        ? verifiedRttMs : 0;
+    final extraSeconds = rtt >= 800 ? 5 : rtt >= 400 ? 4 :
+        rtt >= 250 ? 3 : rtt >= 120 ? 1 : 0;
+    final requested = base + Duration(seconds: extraSeconds);
+    return requested < remaining ? requested : remaining;
+  }
+
   static String profileKey(VpnServer server) => server.protocol == 'wireguard'
       ? server.profile.trim()
       : server.profile.split('#').first;
