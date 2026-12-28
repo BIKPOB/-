@@ -1267,7 +1267,7 @@ class VpnViewModel extends ChangeNotifier {
       final finalists = <({VpnServer server, double utility, int speed, bool qualified})>[];
       autoPlan = '${_selectionTarget == null && !_requiresSpeed ? '' : 'Цель скорости: ${(targetBytesPerSecond * 8 / 1000000).toStringAsFixed(1)} Мбит/с · '}${deep ? 'Глубокий' : 'Быстрый'} подбор · очередь: ${ordered.length} · план: ${ordered.map((s) => s.protocol).join(' → ')}';
       autoAttemptReports.add(autoPlan);
-      // Give all eight tunnel attempts their own time after proxy screening.
+      // Keep a bounded per-candidate window after proxy screening; log actual queue size and elapsed time.
       final searchClock = Stopwatch()..start();
       final budget = Duration(seconds:min(deep ? 640 : 120,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)));
       var attempt = 0;
