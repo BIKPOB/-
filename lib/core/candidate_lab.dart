@@ -69,7 +69,7 @@ class CandidateLab {
   static const handshakeGroup = 32, meteredHandshakeGroup = 16;
   /// After the first candidate passes in first-wins mode, others get this long to
   /// answer too, so the tunnel queue starts with a few verified servers, not one.
-  static const firstWinsGrace = Duration(milliseconds:800);
+  static const firstWinsGrace = Duration(milliseconds:1200);
   final bool recovery;
   /// Optional: reuse recent resolutions of the same host on the same network.
   final ResolveCache? resolveCache;
@@ -150,7 +150,7 @@ class CandidateLab {
     final budget=Duration(seconds:deep?policy.deepSeconds:policy.fastSeconds);
     final timer=Timer(budget,(){_epoch++;_probe.cancel();unawaited(_stop().catchError((Object _) {}));});
     final progressTimer=Timer.periodic(const Duration(seconds:1),(_) {
-      if(token==_epoch) status('$phase · ${clock.elapsed.inSeconds}/${budget.inSeconds} с · результатов: ${results.length}');
+      if(token==_epoch) status('$phase · время ${clock.elapsed.inSeconds} из ${budget.inSeconds} с · ответов: ${results.length}/${pool.length}');
     });
     var checkingRoute=false;
     final routeTimer=Timer.periodic(Duration(milliseconds:healthOnly?3000:500),(_) async {
