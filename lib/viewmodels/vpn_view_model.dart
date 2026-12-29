@@ -52,7 +52,7 @@ class VpnViewModel extends ChangeNotifier {
        _catalogLoader = catalogLoader ?? PublicCatalog.shared.load,
        _autoRefreshCatalog = catalogLoader == null,
        _quickCatalogLoader = catalogLoader ?? PublicCatalog.shared.local,
-       _networkReader = networkReader, _autoMonitor = autoMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: true),
+       _networkReader = networkReader, _autoMonitor = autoMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: Platform.isAndroid),
        _backgroundMonitor = backgroundMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: true);
   final Future<PublicCatalogResult> Function() _catalogLoader;
   final bool _autoRefreshCatalog;
@@ -1170,7 +1170,8 @@ class VpnViewModel extends ChangeNotifier {
       // Quick search without a proven server: screen up to a whole group in parallel through
       // the candidate core and stop at the first that passes, instead of paying up to 5 s
       // per dead server in a sequential tunnel loop. A proven server still goes first, as before.
-      final quickFirstWins = !deep && !_searchRecovery && engine is CandidateHost;
+      final quickFirstWins = !deep && !_searchRecovery && engine is CandidateHost &&
+          (Platform.isAndroid || !ordered.any((s) => priority(s) == 1));
       if(engine is CandidateHost && (_searchRecovery || quickFirstWins || (deep && !ordered.any((s) => priority(s) == 1)))) {
         final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery,
           resolveCache:_resolveCache,resolveScope:context.environmentKey);
@@ -1206,10 +1207,11 @@ class VpnViewModel extends ChangeNotifier {
         final xrayClock = Stopwatch()..start();
         autoAttemptReports.add('Предварительный скрининг: до ${proxyPool.length} прокси-профилей; это количество, не секунды. WireGuard здесь не фильтруется прокси-тестом и идёт в отдельную очередь реального туннеля.');
         final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,
-          latencyHints:{for (final server in proxyPool) if (latency[server.id]?.milliseconds != null) server.id:latency[server.id]!.milliseconds!},policy:SelectionPolicy(
+          latencyHints:Platform.isAndroid ? {for (final server in proxyPool) if (latency[server.id]?.milliseconds != null) server.id:latency[server.id]!.milliseconds!} : const {},policy:SelectionPolicy(
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
-            fastSeconds:quickFirstWins ? SelectionPolicy.quickFirstWinsSeconds(
-              _searchDeadline!.difference(DateTime.now()).inSeconds)
+            fastSeconds:quickFirstWins ? (Platform.isAndroid
+              ? min(3, max(1, _searchDeadline!.difference(DateTime.now()).inSeconds - 12))
+              : SelectionPolicy.quickFirstWinsSeconds(_searchDeadline!.difference(DateTime.now()).inSeconds))
               : min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
             deepSeconds:min(_searchRecovery ? 18 : _policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds))),
           onAttempt:attempted, firstWins:quickFirstWins, routeValid:validRoute, status:(value){autoStatus=value;_notify();},
