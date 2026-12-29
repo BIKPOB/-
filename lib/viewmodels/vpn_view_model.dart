@@ -995,8 +995,8 @@ class VpnViewModel extends ChangeNotifier {
           final score = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
           if (score != 0) return score;
         }
-        // Untested UDP is not known-bad, but avoid spending the first 20s on it.
-        return 0; // Protocol fairness is handled by ConnectionStrategy; never penalize WireGuard globally.
+        // Protocol fairness is handled by ConnectionStrategy; never penalize WireGuard globally.
+        return 0;
       }
       // Wide funnel: cheap TCP probes narrow a larger, endpoint-deduplicated slice
       // before the expensive Xray stage, which only ever sees the survivors.
