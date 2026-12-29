@@ -1203,6 +1203,7 @@ class VpnViewModel extends ChangeNotifier {
         autoAttemptReports.add('Профиль сети: таймаут HTTPS через прокси ${_searchRecovery ? 3 : analysis?.candidateTimeout.inSeconds??6} с; '
           '${analysis?.preferLiteralEndpoint==true?"IP-адреса серверов получают приоритет из-за неподтверждённого системного DNS":"имена и IP сохраняются в подборе"}; '
           'замеров скорости ${_searchRecovery || quickFirstWins ? 0 : deep || analysis?.extraSpeedSample==true?3:2}');
+        searchProgress.stage = 'прокси-профили';
         searchProgress.total = proxyPool.length; searchProgress.completed = 0;
         final xrayClock = Stopwatch()..start();
         final quickScreenSeconds = Platform.isAndroid && proxyPool.any((server) => (latency[server.id]?.milliseconds ?? 0) >= 500) ? 4 : 3;
@@ -1268,6 +1269,7 @@ class VpnViewModel extends ChangeNotifier {
           return;
         }
       }
+      searchProgress.stage = 'VPN-попытки';
       searchProgress.total = ordered.length;
       searchProgress.completed = 0;
       final finalists = <({VpnServer server, double utility, int speed, bool qualified})>[];
