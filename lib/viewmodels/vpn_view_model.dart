@@ -1311,7 +1311,11 @@ class VpnViewModel extends ChangeNotifier {
         } else {
           final available = _searchDeadline!.difference(DateTime.now());
           if (available <= Duration.zero) break;
-          await _quickAttempt(Duration(milliseconds:min(5000,available.inMilliseconds)));
+          final endpointRtt = latency[server.id]?.milliseconds ?? 0;
+          final attemptLimitMs = Platform.isAndroid
+              ? (endpointRtt >= 500 ? 6000 : 4500)
+              : 5000;
+          await _quickAttempt(Duration(milliseconds:min(attemptLimitMs,available.inMilliseconds)));
         }
         if (_localNetworkFailure) {
           autoStatus = 'Подбор остановлен: ошибка выбора базовой сети, серверы не оценивались';
