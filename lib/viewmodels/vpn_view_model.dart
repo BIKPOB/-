@@ -2372,11 +2372,29 @@ class VpnViewModel extends ChangeNotifier {
       final epoch = _probeEpoch;
       final results = await monitor.sample(servers, onResult: (id, result) {
         if (!_disposed && epoch == _probeEpoch && _foreground) {
-          health[id] = result; _invalidateServerList(); _notify();
+          final previous = health[id];
+          health[id] = result;
+          if (previous?.protocolVerified != result.protocolVerified ||
+              (result.protocolVerified && previous?.milliseconds != result.milliseconds)) {
+            _invalidateServerList();
+          }
+          _notify();
         }
       });
       if (_disposed) return;
-      if (epoch == _probeEpoch && _foreground) { health = {...health, ...results}; _invalidateServerList(); _notify(); }
+      if (epoch == _probeEpoch && _foreground) {
+        var sortChanged = false;
+        for (final entry in results.entries) {
+          final previous = health[entry.key], next = entry.value;
+          if (previous?.protocolVerified != next.protocolVerified ||
+              (next.protocolVerified && previous?.milliseconds != next.milliseconds)) {
+            sortChanged = true; break;
+          }
+        }
+        health = {...health, ...results};
+        if (sortChanged) _invalidateServerList();
+        _notify();
+      }
       if (epoch == _probeEpoch) _scheduleProbe();
     });
   }
