@@ -1204,7 +1204,9 @@ class VpnViewModel extends ChangeNotifier {
           'замеров скорости ${_searchRecovery || quickFirstWins ? 0 : deep || analysis?.extraSpeedSample==true?3:2}');
         searchProgress.total = proxyPool.length; searchProgress.completed = 0;
         final xrayClock = Stopwatch()..start();
-        final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,policy:SelectionPolicy(
+        autoAttemptReports.add('Предварительный скрининг: до ${proxyPool.length} прокси-профилей; это количество, не секунды. WireGuard здесь не фильтруется прокси-тестом и идёт в отдельную очередь реального туннеля.');
+        final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,
+          latencyHints:{for (final server in proxyPool) if (latency[server.id]?.milliseconds != null) server.id:latency[server.id]!.milliseconds!},policy:SelectionPolicy(
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
             fastSeconds:quickFirstWins ? SelectionPolicy.quickFirstWinsSeconds(
               _searchDeadline!.difference(DateTime.now()).inSeconds)
@@ -1254,7 +1256,7 @@ class VpnViewModel extends ChangeNotifier {
           ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 8 : 16).toList();
         }
         autoAttemptReports.add('Прокси: в выборке ${proxyPool.length}, результатов ${findings.length}, '
-          'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? 8 : 6}; '
+          'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? ConnectionStrategy.deepTunnelLimit : ConnectionStrategy.quickTunnelLimit}; '
           'неподтверждённые кандидаты требуют проверки туннеля.');
         autoAttemptReports.add('Воронка: ${searchTrace.summary}');
         if(ordered.isEmpty) {
