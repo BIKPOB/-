@@ -160,7 +160,7 @@ class HealthLabFixture extends CandidateLab {
   HealthLabFixture(super.host);
   int calls=0;
   @override Future<List<CandidateResult>> run(List<VpnServer> candidates,{required bool deep,
-    required bool metered,bool firstWins=false,bool healthOnly=false,int target=131072,NetworkAnalysis? analysis,
+    required bool metered,bool firstWins=false,bool healthOnly=false,int target=131072,NetworkAnalysis? analysis,Map<String,int> latencyHints=const {},
     SelectionPolicy policy=const SelectionPolicy(),required Future<bool> Function() routeValid,
     required void Function(String) status,void Function(CandidateResult)? onResult,
     Future<void> Function(List<VpnServer>)? onAttempt}) async {
@@ -179,7 +179,7 @@ class CountingHealthBatch extends HealthLabFixture {
     required void Function(String) status,void Function(CandidateResult)? onResult,
     Future<void> Function(List<VpnServer>)? onAttempt}) async {
     onBatch(candidates.length);
-    return super.run(candidates,deep:deep,metered:metered,firstWins:firstWins,healthOnly:healthOnly,
+    return super.run(candidates,deep:deep,metered:metered,firstWins:firstWins,healthOnly:healthOnly,latencyHints:latencyHints,
       routeValid:routeValid,status:status);
   }
 }
