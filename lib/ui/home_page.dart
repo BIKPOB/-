@@ -459,18 +459,24 @@ class _HomePageState extends State<HomePage>
                 value: vm.backgroundChecked / vm.backgroundTotal,
                 minHeight: 2, backgroundColor: Colors.white24, color: Colors.white70)),
           Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                if (vm.filtered.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Нет сохранённых серверов. Добавьте профиль или запустите ИИ-подбор.',
-                    ),
-                  ),
-                for (final server in vm.filtered)
-                  Container(
+            child: Builder(builder: (listContext) {
+              // Materialize the filtered/sorted view once per rebuild. The
+              // builder below creates rows lazily, which matters when a large
+              // server catalogue has been imported on Windows.
+              final items = vm.filtered;
+              if (items.isEmpty) {
+                return const Center(child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Нет сохранённых серверов. Добавьте профиль или запустите ИИ-подбор.'),
+                ));
+              }
+              return ListView.builder(
+                itemCount: items.length,
+                padding: EdgeInsets.zero,
+                itemBuilder: (rowContext, index) {
+                  final server = items[index];
+                  return Container(
+                    key: ValueKey(server.id),
                     margin: const EdgeInsets.only(bottom: 10),
                     decoration: BoxDecoration(
                       border: Border.all(color: Colors.white),
@@ -485,13 +491,12 @@ class _HomePageState extends State<HomePage>
                               vm.select(server.id);
                               Navigator.pop(c);
                             },
-                      title: Text(server.name),
+                      title: Text(server.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '${protocols[server.protocol]} · ${server.country}',
-                          ),
+                          Text('${protocols[server.protocol]} · ${server.country}',
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
                           LatencyIndicator(vm.serverHealth(server)),
                         ],
                       ),
@@ -508,8 +513,7 @@ class _HomePageState extends State<HomePage>
                                     content: Text(server.name),
                                     actions: [
                                       TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(d, false),
+                                        onPressed: () => Navigator.pop(d, false),
                                         child: const Text('Отмена'),
                                       ),
                                       TextButton(
@@ -526,9 +530,10 @@ class _HomePageState extends State<HomePage>
                               },
                       ),
                     ),
-                  ),
-              ],
-            ),
+                  );
+                },
+              );
+            }),
           ),
           FilledButton.icon(
             onPressed: _working
