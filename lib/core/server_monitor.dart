@@ -65,7 +65,7 @@ class ServerMonitor {
               ? await tcpByEndpoint.putIfAbsent('${server.host.toLowerCase()}:${server.port}',
                   () => _tcp(server, generation, connectTimeout))
               : icmpForUdp
-                  ? await _icmpEndpoint(server, generation)
+                  ? await _icmpEndpoint(server, generation, pings)
                   : const HealthResult(Reachability.notMeasured, null, 'UDP: требуется проверка туннеля');
           } else {
             final ms = await pings.putIfAbsent(server.host,
@@ -108,8 +108,8 @@ class ServerMonitor {
       if (process != null) { process.kill(ProcessSignal.sigkill); _processes.remove(process); }
     }
   }
-  Future<HealthResult> _icmpEndpoint(VpnServer server, int generation) async {
-    final ms = await _icmp(server.host, generation);
+  Future<HealthResult> _icmpEndpoint(VpnServer server, int generation, Map<String, Future<int?>> pings) async {
+    final ms = await pings.putIfAbsent(server.host, () => _icmp(server.host, generation));
     if (generation != _generation) return const HealthResult(Reachability.paused);
     return ms == null
         ? const HealthResult(Reachability.notMeasured, null, 'ICMP: нет ответа (UDP-узел)')
