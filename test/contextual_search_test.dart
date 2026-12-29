@@ -25,6 +25,14 @@ void main() {
     expect(queue.indexOf(vlessBest), lessThan(queue.indexOf(vlessNext)));
     expect(queue.indexOf(ssBest), lessThan(queue.indexOf(ssNext)));
   });
+  test('quick contextual plan accepts a previously working WireGuard profile', () {
+    final wg = candidate('wg-known', 'carrier-source', protocol:'wireguard');
+    final vless = candidate('vless-new', 'new-source');
+    final plan = ContextualSearchPlanner.quick(
+      baseline:[vless], historical:[wg],
+      desirability:(_) => .5, sourceExposure:(_) => 0, limit:2);
+    expect(plan.first, wg);
+  });
   test('ranking snapshots changing evidence and deduplicates repeated profiles', () {
     final servers = [for (var i = 0; i < 8; i++) candidate('s$i', 'source-$i')];
     final reads = <String,int>{}, exposureReads = <String,int>{};
