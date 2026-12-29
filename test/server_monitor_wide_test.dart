@@ -29,6 +29,16 @@ void main() {
         parallel: 200, connectTimeout: const Duration(milliseconds: 500));
     expect(result['x']!.state, Reachability.unreachable);
   });
+  test('UDP endpoint ICMP is exposed as a hint, not a WireGuard tunnel RTT', () async {
+    final udp = VpnServer(id:'wg', name:'', country:'', countryCode:'', host:'198.51.100.10', port:51820,
+      transport:'udp', profile:'wg-profile', source:'test', protocol:'wireguard');
+    final monitor = ServerMonitor(tcpOnly:true, icmpForUdp:true, ping: (_) async => 810);
+    final result = await monitor.sample([udp], parallel:200);
+    expect(result['wg']!.state, Reachability.reachable);
+    expect(result['wg']!.milliseconds, 810);
+    expect(result['wg']!.protocolVerified, isFalse);
+    expect(result['wg']!.method, contains('не WireGuard RTT'));
+  });
   test('parallel overrides the constructor limit for one sweep', () async {
     var live = 0, peak = 0;
     final monitor = ServerMonitor(concurrency: 2, probe: (_) async {
