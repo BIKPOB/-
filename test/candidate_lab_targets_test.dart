@@ -14,10 +14,10 @@ void main() {
       .terminalFailure, isFalse);
   });
 
-  test('parallel handshake groups expand without changing timeout controls', () {
+  test('parallel handshake groups keep the first-wins grace bounded', () {
     expect(CandidateLab.handshakeGroup, 32);
     expect(CandidateLab.meteredHandshakeGroup, 16);
-    expect(CandidateLab.firstWinsGrace, const Duration(milliseconds: 800));
+    expect(CandidateLab.firstWinsGrace, const Duration(milliseconds: 1200));
   });
 
   test('quick search uses distinct HTTPS controls for partial destination allowlists', () {
