@@ -76,7 +76,9 @@ class VpnViewModel extends ChangeNotifier {
   List<VpnServer> _imports = [];
   List<VpnServer> get servers => _imports;
   bool fastestFirst = true;
-  List<VpnServer> get filtered => sortedServers(servers.where((s) =>
+  List<VpnServer>? _filteredCache;
+  void _invalidateServerList() { _filteredCache = null; }
+  List<VpnServer> get filtered => _filteredCache ??= sortedServers(servers.where((s) =>
       (country == null || s.country == country) &&
       (protocolFilter == null || s.protocol == protocolFilter)));
 
@@ -102,7 +104,7 @@ class VpnViewModel extends ChangeNotifier {
     });
     return indexed.map((e) => e.value).toList();
   }
-  void toggleServerSort() { fastestFirst = !fastestFirst; _notify(); }
+  void toggleServerSort() { fastestFirst = !fastestFirst; _invalidateServerList(); _notify(); }
   Map<String, HealthResult> health = {};
   ConnectionState state = ConnectionState.disconnected;
   String? selectedId, country, message, protocolFilter;
@@ -2170,11 +2172,11 @@ class VpnViewModel extends ChangeNotifier {
   }
   void select(String id) { if (autoSelecting) return; selectedId = id; _notify(); }
   void filterProtocol(String? value) {
-    protocolFilter = value; country = null;
+    protocolFilter = value; country = null; _invalidateServerList();
     _probeEpoch++; monitor.cancel(); _scheduleProbe(immediate: true); _notify();
   }
   void filterCountry(String? value) {
-    country = value; _probeEpoch++; monitor.cancel();
+    country = value; _invalidateServerList(); _probeEpoch++; monitor.cancel();
     _scheduleProbe(immediate: true); _notify();
   }
   void setForeground(bool visible) {
@@ -2400,11 +2402,29 @@ class VpnViewModel extends ChangeNotifier {
       final epoch = _probeEpoch;
       final results = await monitor.sample(servers, onResult: (id, result) {
         if (!_disposed && epoch == _probeEpoch && _foreground) {
-          health[id] = result; _notify();
+          final previous = health[id];
+          health[id] = result;
+          if (previous?.protocolVerified != result.protocolVerified ||
+              (result.protocolVerified && previous?.milliseconds != result.milliseconds)) {
+            _invalidateServerList();
+          }
+          _notify();
         }
       });
       if (_disposed) return;
-      if (epoch == _probeEpoch && _foreground) { health = {...health, ...results}; _notify(); }
+      if (epoch == _probeEpoch && _foreground) {
+        var sortChanged = false;
+        for (final entry in results.entries) {
+          final previous = health[entry.key], next = entry.value;
+          if (previous?.protocolVerified != next.protocolVerified ||
+              (next.protocolVerified && previous?.milliseconds != next.milliseconds)) {
+            sortChanged = true; break;
+          }
+        }
+        health = {...health, ...results};
+        if (sortChanged) _invalidateServerList();
+        _notify();
+      }
       if (epoch == _probeEpoch) _scheduleProbe();
     });
   }
@@ -2416,7 +2436,7 @@ class VpnViewModel extends ChangeNotifier {
       profile: parsed.text, source: 'Импорт', protocol: parsed.protocol);
     final updated = [..._imports.where((s) => s.id != id), server];
     await store.save(updated);
-    _imports = updated; selectedId = id; country = null;
+    _imports = updated; selectedId = id; country = null; _invalidateServerList();
     if (updateFilter) protocolFilter = parsed.protocol;
     message = '${parsed.protocol} профиль импортирован'; _scheduleProbe(immediate: true); _notify();
   }
@@ -2425,7 +2445,7 @@ class VpnViewModel extends ChangeNotifier {
     if (autoSelecting || server == null || server.source != 'Импорт' || activeServer?.id == server.id) return;
     final updated = _imports.where((s) => s.id != server.id).toList();
     await store.save(updated); await store.removeCredentials(server.id);
-    _imports = updated; selectedId = servers.isEmpty ? null : servers.first.id; _notify();
+    _imports = updated; selectedId = servers.isEmpty ? null : servers.first.id; _invalidateServerList(); _notify();
   }
   Future<void> connect(Credentials? credentials, {bool automatic=false}) async {
     if (!automatic) _cancelReserve();
@@ -2561,7 +2581,7 @@ class VpnViewModel extends ChangeNotifier {
     // Only actual HTTPS through the system VPN is a confirmed latency.
     final proof = HealthResult(Reachability.reachable, delayMs, 'HTTPS через VPN', DateTime.now());
     _protocolHealth[ConnectionStrategy.profileKey(server)] = proof;
-    health[server.id] = proof;
+    health[server.id] = proof; _invalidateServerList();
     if (_healthContext == null && !networkContext.vpnPresent &&
         !networkContext.ambiguous && networkContext.type != 'offline') {
       _healthContext = networkContext;
