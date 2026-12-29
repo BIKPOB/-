@@ -133,7 +133,7 @@ class CandidateLab {
     if(pending!=null) await pending;
   }
   Future<List<CandidateResult>> run(List<VpnServer> candidates,{required bool deep,
-      required bool metered, bool healthOnly=false, int target=131072, NetworkAnalysis? analysis, SelectionPolicy policy=const SelectionPolicy(), required Future<bool> Function() routeValid,
+      required bool metered, bool healthOnly=false, int target=131072, NetworkAnalysis? analysis, Map<String, int> latencyHints=const {}, SelectionPolicy policy=const SelectionPolicy(), required Future<bool> Function() routeValid,
       required void Function(String) status, void Function(CandidateResult)? onResult,
       Future<void> Function(List<VpnServer>)? onAttempt, bool firstWins=false}) async {
     final token=++_epoch;
@@ -150,7 +150,7 @@ class CandidateLab {
     final budget=Duration(seconds:deep?policy.deepSeconds:policy.fastSeconds);
     final timer=Timer(budget,(){_epoch++;_probe.cancel();unawaited(_stop().catchError((Object _) {}));});
     final progressTimer=Timer.periodic(const Duration(seconds:1),(_) {
-      if(token==_epoch) status('$phase · время ${clock.elapsed.inSeconds} из ${budget.inSeconds} с · ответов: ${results.length}/${pool.length}');
+      if(token==_epoch) status('$phase · время ${clock.elapsed.inSeconds} из ${budget.inSeconds} с · ответов: ${results.length}');
     });
     var checkingRoute=false;
     final routeTimer=Timer.periodic(Duration(milliseconds:healthOnly?3000:500),(_) async {
@@ -170,6 +170,11 @@ class CandidateLab {
       // so a successful batch stops the sweep without probing an oversized queue.
       final groupSize=recovery ? 6 : healthOnly ? (metered ? 6 : 12) : (metered ? meteredHandshakeGroup : handshakeGroup);
       final timeout=recovery ? const Duration(seconds:3) : analysis?.candidateTimeout??const Duration(seconds:6);
+      Duration timeoutFor(VpnServer server) {
+        final rtt = latencyHints[server.id] ?? 0;
+        if (rtt < 500) return timeout;
+        return Duration(milliseconds: max(timeout.inMilliseconds, min(12000, timeout.inMilliseconds + rtt * 3)));
+      }
       final rounds=deep || analysis?.extraSpeedSample==true?3:2;
       var speedTests=0, qualified=0;
       final maxSpeedTests=deep?12:6;
@@ -265,8 +270,8 @@ class CandidateLab {
               // not via the application's direct resolver. Both independent controls
               // race: a dead server no longer waits out one timeout before the second.
               final latency = recovery || !healthOnly
-                  ? await _raceHttps(e.port,timeout,expanded:fastFirst)
-                  : await _sequentialHttps(e.port,timeout);
+                  ? await _raceHttps(e.port,timeoutFor(e.server),expanded:fastFirst)
+                  : await _sequentialHttps(e.port,timeoutFor(e.server));
               if(live() && accepting) {
                 if (healthOnly) { record(CandidateResult(e.server,latency,[],null)); }
                 else {
