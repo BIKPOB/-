@@ -52,8 +52,8 @@ class VpnViewModel extends ChangeNotifier {
        _catalogLoader = catalogLoader ?? PublicCatalog.shared.load,
        _autoRefreshCatalog = catalogLoader == null,
        _quickCatalogLoader = catalogLoader ?? PublicCatalog.shared.local,
-       _networkReader = networkReader, _autoMonitor = autoMonitor ?? ServerMonitor(tcpOnly: true),
-       _backgroundMonitor = backgroundMonitor ?? ServerMonitor(tcpOnly: true);
+       _networkReader = networkReader, _autoMonitor = autoMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: true),
+       _backgroundMonitor = backgroundMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: true);
   final Future<PublicCatalogResult> Function() _catalogLoader;
   final bool _autoRefreshCatalog;
   Future<void> _refreshRecoveryCatalog() async {
@@ -88,7 +88,9 @@ class VpnViewModel extends ChangeNotifier {
     if (!fastestFirst) return indexed.map((e) => e.value).toList();
     int? ms(VpnServer server) {
       final result = serverHealth(server);
-      return result?.protocolVerified == true ? result?.milliseconds : null;
+      if (result?.protocolVerified == true) return result?.milliseconds;
+      if (server.protocol == 'wireguard' && result?.state == Reachability.reachable && result?.method.startsWith('ICMP до узла') == true) return result?.milliseconds;
+      return null;
     }
     indexed.sort((a, b) {
       final left = ms(a.value), right = ms(b.value);
@@ -994,7 +996,7 @@ class VpnViewModel extends ChangeNotifier {
           if (score != 0) return score;
         }
         // Untested UDP is not known-bad, but avoid spending the first 20s on it.
-        return (a.protocol == 'wireguard' ? 1 : 0).compareTo(b.protocol == 'wireguard' ? 1 : 0);
+        return 0; // Protocol fairness is handled by ConnectionStrategy; never penalize WireGuard globally.
       }
       // Wide funnel: cheap TCP probes narrow a larger, endpoint-deduplicated slice
       // before the expensive Xray stage, which only ever sees the survivors.
@@ -1138,8 +1140,7 @@ class VpnViewModel extends ChangeNotifier {
         // Proven tunnel checks outrank predictions, with two reserved slots.
         // A bounded UCB-like source estimator ranks other source/protocol
         // pairs and one slot explores an under-observed source.
-        final historical = pool.where((s) =>
-          s.protocol != 'wireguard' && _selector.workedBefore(s, context, now:rankingTime)).toList()
+        final historical = pool.where((s) => _selector.workedBefore(s, context, now:rankingTime)).toList()
             ..sort((a, b) {
               final order = rank(a, b, null);
               return order != 0 ? order : experienceOf(b).compareTo(experienceOf(a));
@@ -1169,7 +1170,7 @@ class VpnViewModel extends ChangeNotifier {
       // Quick search without a proven server: screen up to a whole group in parallel through
       // the candidate core and stop at the first that passes, instead of paying up to 5 s
       // per dead server in a sequential tunnel loop. A proven server still goes first, as before.
-      final quickFirstWins = !deep && !_searchRecovery && engine is CandidateHost && !ordered.any((s) => priority(s) == 1);
+      final quickFirstWins = !deep && !_searchRecovery && engine is CandidateHost;
       if(engine is CandidateHost && (_searchRecovery || quickFirstWins || (deep && !ordered.any((s) => priority(s) == 1)))) {
         final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery,
           resolveCache:_resolveCache,resolveScope:context.environmentKey);
