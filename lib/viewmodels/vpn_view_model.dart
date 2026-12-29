@@ -1205,12 +1205,13 @@ class VpnViewModel extends ChangeNotifier {
           'замеров скорости ${_searchRecovery || quickFirstWins ? 0 : deep || analysis?.extraSpeedSample==true?3:2}');
         searchProgress.total = proxyPool.length; searchProgress.completed = 0;
         final xrayClock = Stopwatch()..start();
+        final quickScreenSeconds = Platform.isAndroid && proxyPool.any((server) => (latency[server.id]?.milliseconds ?? 0) >= 500) ? 4 : 3;
         autoAttemptReports.add('Предварительный скрининг: до ${proxyPool.length} прокси-профилей; это количество, не секунды. WireGuard здесь не фильтруется прокси-тестом и идёт в отдельную очередь реального туннеля.');
         final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,
           latencyHints:Platform.isAndroid ? {for (final server in proxyPool) if (latency[server.id]?.milliseconds != null) server.id:latency[server.id]!.milliseconds!} : const {},policy:SelectionPolicy(
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
             fastSeconds:quickFirstWins ? (Platform.isAndroid
-              ? min(3, max(1, _searchDeadline!.difference(DateTime.now()).inSeconds - 12))
+              ? min(quickScreenSeconds, max(1, _searchDeadline!.difference(DateTime.now()).inSeconds - 11))
               : SelectionPolicy.quickFirstWinsSeconds(_searchDeadline!.difference(DateTime.now()).inSeconds))
               : min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
             deepSeconds:min(_searchRecovery ? 18 : _policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds))),
