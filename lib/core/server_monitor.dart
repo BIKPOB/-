@@ -8,9 +8,9 @@ typedef Probe = Future<HealthResult> Function(VpnServer server);
 typedef Ping = Future<int?> Function(String host);
 
 class ServerMonitor {
-  ServerMonitor({Probe? probe, Ping? ping, this.tcpOnly = false, this.concurrency = 24})
+  ServerMonitor({Probe? probe, Ping? ping, this.tcpOnly = false, this.icmpForUdp = false, this.concurrency = 24})
     : assert(concurrency > 0), _probe = probe, _ping = ping;
-  final bool tcpOnly;
+  final bool tcpOnly, icmpForUdp;
   final int concurrency;
   final Probe? _probe;
   final Ping? _ping;
@@ -51,6 +51,8 @@ class ServerMonitor {
     // Profiles sharing one host:port need a single TCP connect, not one each.
     final tcpByEndpoint = <String, Future<HealthResult>>{};
     var next = 0;
+    final workerLimit = parallel < 32 ? parallel : 32;
+    final workerCount = icmpForUdp ? (candidates.length < workerLimit ? candidates.length : workerLimit) : (candidates.length < parallel ? candidates.length : parallel);
     Future<void> worker() async {
       while (next < candidates.length && generation == _generation) {
         final server = candidates[next++];
@@ -62,7 +64,9 @@ class ServerMonitor {
             result = server.transport == 'tcp'
               ? await tcpByEndpoint.putIfAbsent('${server.host.toLowerCase()}:${server.port}',
                   () => _tcp(server, generation, connectTimeout))
-              : const HealthResult(Reachability.notMeasured, null, 'UDP: требуется проверка туннеля');
+              : icmpForUdp
+                  ? await _icmpEndpoint(server, generation)
+                  : const HealthResult(Reachability.notMeasured, null, 'UDP: требуется проверка туннеля');
           } else {
             final ms = await pings.putIfAbsent(server.host,
               () => (_ping?.call(server.host) ?? _icmp(server.host, generation)));
@@ -78,7 +82,7 @@ class ServerMonitor {
         }
       }
     }
-    await Future.wait(List.generate(candidates.length < parallel ? candidates.length : parallel, (_) => worker()));
+    await Future.wait(List.generate(workerCount, (_) => worker()));
     return results;
   }
   static int? parsePing(String output) {
@@ -103,6 +107,13 @@ class ServerMonitor {
     finally {
       if (process != null) { process.kill(ProcessSignal.sigkill); _processes.remove(process); }
     }
+  }
+  Future<HealthResult> _icmpEndpoint(VpnServer server, int generation) async {
+    final ms = await _icmp(server.host, generation);
+    if (generation != _generation) return const HealthResult(Reachability.paused);
+    return ms == null
+        ? const HealthResult(Reachability.notMeasured, null, 'ICMP: нет ответа (UDP-узел)')
+        : HealthResult(Reachability.reachable, ms, 'ICMP до узла (не WireGuard RTT)');
   }
   Future<HealthResult> _tcp(VpnServer server, int generation,
       [Duration timeout = _defaultConnectTimeout]) async {
