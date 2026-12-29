@@ -30,6 +30,8 @@ void main() {
       expect(progress.fraction(now), isNull);
       progress.total = 8;
       expect(progress.fraction(now.add(const Duration(minutes: 5))), 0);
+      progress.stage = 'прокси-профили';
+      expect(progress.label(now), contains('прокси-профили: 0/8'));
       progress.completed = 3;
       expect(progress.fraction(now), 3 / 8);
       progress.beginRound(2);
