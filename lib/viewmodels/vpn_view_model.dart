@@ -53,7 +53,7 @@ class VpnViewModel extends ChangeNotifier {
        _autoRefreshCatalog = catalogLoader == null,
        _quickCatalogLoader = catalogLoader ?? PublicCatalog.shared.local,
        _networkReader = networkReader, _autoMonitor = autoMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: Platform.isAndroid),
-       _backgroundMonitor = backgroundMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: true);
+       _backgroundMonitor = backgroundMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: Platform.isAndroid);
   final Future<PublicCatalogResult> Function() _catalogLoader;
   final bool _autoRefreshCatalog;
   Future<void> _refreshRecoveryCatalog() async {
