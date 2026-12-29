@@ -174,7 +174,7 @@ class CountingHealthBatch extends HealthLabFixture {
   CountingHealthBatch(super.host,this.onBatch);
   final void Function(int) onBatch;
   @override Future<List<CandidateResult>> run(List<VpnServer> candidates,{required bool deep,
-    required bool metered,bool firstWins=false,bool healthOnly=false,int target=131072,NetworkAnalysis? analysis,
+    required bool metered,bool firstWins=false,bool healthOnly=false,int target=131072,NetworkAnalysis? analysis,Map<String,int> latencyHints=const {},
     SelectionPolicy policy=const SelectionPolicy(),required Future<bool> Function() routeValid,
     required void Function(String) status,void Function(CandidateResult)? onResult,
     Future<void> Function(List<VpnServer>)? onAttempt}) async {
