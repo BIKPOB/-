@@ -11,7 +11,7 @@ class SelectionPolicy {
   /// Cap proxy-only first-win screening so a 15s quick search can still make
   /// two 5s attempts that verify the complete VPN tunnel.
   static int quickFirstWinsSeconds(int remainingSeconds) =>
-      math.min(4, math.max(1, remainingSeconds - 10));
+      math.min(3, math.max(1, remainingSeconds - 12));
   static SelectionPolicy parse(String text) {
     final m=jsonDecode(text) as Map;
     int bounded(String k,int low,int high) {
