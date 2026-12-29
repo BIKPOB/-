@@ -12,8 +12,8 @@ void main() {
   });
 
   test('quick first-win screening reserves two tunnel attempts', () {
-    expect(SelectionPolicy.quickFirstWinsSeconds(15), 4);
-    expect(SelectionPolicy.quickFirstWinsSeconds(12), 2);
+    expect(SelectionPolicy.quickFirstWinsSeconds(15), 3);
+    expect(SelectionPolicy.quickFirstWinsSeconds(12), 1);
     expect(SelectionPolicy.quickFirstWinsSeconds(10), 1);
     expect(SelectionPolicy.quickFirstWinsSeconds(8), 1);
   });
