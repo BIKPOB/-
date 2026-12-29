@@ -15,7 +15,7 @@ Date: 2026-12-29
 - The global WireGuard penalty was removed. Existing successful WireGuard history is retained in the quick shortlist; protocol round-robin remains the fairness mechanism.
 - UDP/WireGuard hosts can receive an ICMP endpoint-latency hint. It is labelled explicitly as ICMP to the endpoint (not WireGuard RTT), is not treated as a successful handshake, and cannot train the model as a verified VPN result.
 - ICMP subprocess concurrency is capped and repeated profiles on one host share the same probe.
-- Shadowsocks/VLESS proxy screening uses a larger per-candidate timeout only when the measured TCP/ICMP endpoint latency is at least 500 ms. The added margin is capped at 12 seconds; quick mode remains bounded by its separate 3-second screening budget.
+- Shadowsocks/VLESS proxy screening uses a larger per-candidate timeout only when the measured TCP/ICMP endpoint latency is at least 500 ms. The added margin is capped at 12 seconds; quick mode remains bounded by a 3-second screening budget, extended to 4 seconds only when measured endpoint RTT is at least 500 ms.
 - Progress and reports distinguish proxy candidate counts from elapsed seconds and show the actual final tunnel queue size.
 
 ## Validation still required
