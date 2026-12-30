@@ -233,22 +233,27 @@ class AdaptiveSelector {
     final id = profileId(server);
     var good = 0.0, bad = 0.0;
     for (final row in _relatedRows(sameNetwork, id)) {
-      final exact = row['profile'] == sameNetwork;
       final stamp = _journalStamp(row);
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(days: 7)) { continue; }
-      final networkWeight = exact ? 1.0 : row['network'] == context.type ? .30 : .12;
+      // Per-profile outcome evidence is scoped to the exact durable network
+      // learning identity. A success on another Wi-Fi router or mobile carrier
+      // must not silently become a prior for this network before negative-
+      // transfer validation. Cross-scope evidence belongs only in separately
+      // measured, explicitly bounded population priors.
+      final sameScope = row['scopeId'] == _learningScopeId(context) ||
+          (row['scopeId'] == null && row['profile'] == sameNetwork);
+      if (!sameScope) continue;
       final ageWeight = 1 / (1 + age.inHours / 24.0);
-      final weight = networkWeight * ageWeight;
       switch (row['outcome']) {
         case 'verified':
         case 'usable':
-          good += weight;
+          good += ageWeight;
         case 'proxy_verified':
-          good += weight * .4; // HTTPS via proxy, not verified system TUN.
+          good += ageWeight * .4; // HTTPS via proxy, not verified system TUN.
         case 'slow_or_unstable':
-          bad += weight * .65;
+          bad += ageWeight * .65;
         default:
           break;
       }
@@ -261,10 +266,10 @@ class AdaptiveSelector {
         if (stamp == null) continue;
         final age = clock.difference(stamp.toUtc());
         if (age.isNegative || age >= const Duration(days: 7)) { continue; }
-        final exact = proof['networkKey'] == sameNetwork;
-        final weight = (exact ? 1.0 : proof['network'] == context.type ? .30 : .12) /
-            (1 + age.inHours / 24.0);
-        good += weight;
+        final sameScope = proof['scopeId'] == _learningScopeId(context) ||
+            (proof['scopeId'] == null && proof['networkKey'] == sameNetwork);
+        if (!sameScope) continue;
+        good += 1 / (1 + age.inHours / 24.0);
       }
     }
     return (1 + good) / (2 + good + bad);
