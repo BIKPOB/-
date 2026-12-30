@@ -202,8 +202,7 @@ class AdaptiveSelector {
       final exactNetwork = row['profile'] == sameNetwork;
       final sameScope = row['scopeId'] == scopeId ||
           (row['scopeId'] == null && exactNetwork); // legacy journal migration
-      if (sameScope &&
-          (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
+      if (sameScope && row['outcome'] == 'slow_or_unstable' &&
           age < const Duration(minutes: 10)) { return false; }
       // Only a verified result from this learning scope may receive the
       // historical-first scheduling priority. Other scopes remain weak
