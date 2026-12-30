@@ -247,7 +247,7 @@ class AdaptiveSelector {
           good += weight;
         case 'proxy_verified':
           good += weight * .4; // HTTPS via proxy, not verified system TUN.
-                case 'slow_or_unstable':
+        case 'slow_or_unstable':
           bad += weight * .65;
         default:
           break;
