@@ -249,8 +249,14 @@ void main() {
     expect(model.experienceScore(server, wifi), closeTo(.5, 1e-12));
     expect(model.workedBefore(server, wifi), isFalse);
     expect(model.recentPriority(server, wifi), 0);
+    final withHistory = AdaptiveSelector();
+    final earlier = DateTime.now().toUtc().subtract(const Duration(hours: 1));
+    withHistory.record(server, wifi, 'verified', now: earlier);
+    withHistory.record(server, wifi, 'unconfirmed');
+    expect(withHistory.workedBefore(server, wifi), isTrue,
+      reason: 'A censored attempt must not erase an earlier verified VPN result');
   });
-  test('uncertain outcomes are journaled without training and journal stays bounded', {
+  test('uncertain outcomes are journaled without training and journal stays bounded', () {
     final model = AdaptiveSelector();
     for (var i = 0; i < AdaptiveSelector.journalLimit + 20; i++) {
       model.record(server, const NetworkContext(type: 'wifi'), 'unconfirmed');
