@@ -225,7 +225,8 @@ void main() {
       model.workedBefore(s, wifi);
       model.recentSpeed(s, wifi);
     }
-    expect(verdicts, AdaptiveSelector.journalLimit);
+    expect(verdicts, 0,
+      reason: 'Unconfirmed outcomes are diagnostic only, not a retry penalty');
     expect(watch.elapsedMilliseconds, lessThan(1500));
   });
 }
