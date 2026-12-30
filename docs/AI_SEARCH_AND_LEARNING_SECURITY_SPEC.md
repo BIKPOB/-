@@ -145,7 +145,7 @@ The current implementation stores derived feature names such as SNI/domain/sourc
 These are code-inspection findings, not claims about runtime behaviour:
 
 1. NetworkContext.environmentKey currently combines learning identity and live-session fallback. Split these concepts so caches can remain session-strict while learning can survive reconnects.
-2. AdaptiveSelector has a single NeuralModel trained across all networks. Context features are inputs, but model weights are shared; this is not yet a truly scope-specific predictor.
+2. **Resolved in the current implementation:** AdaptiveSelector now keeps bounded per-learning-scope NeuralModel instances plus a deliberately weak shared prior (capped at 15% of the neural component). The local model is trained only from outcomes in its own scope. This is scope-aware, but it is still a compact online neural ranker rather than a validated contextual-bandit posterior; its benefit and calibration remain unproven.
 3. SourceReliability scopes mobile by carrier/SIM/roaming but pools all Wi-Fi into the literal wifi scope. This conflicts with separate Wi-Fi forecasts.
 4. AdaptiveSelector.speedForecast correctly limits speed evidence to the exact current environment key and verified/usable full-tunnel samples. Preserve this guard.
 5. FeatureStats is keyed by environmentKey, but persists feature labels including SNI/domain/source in its JSON keys. Replace these with keyed tokens.
