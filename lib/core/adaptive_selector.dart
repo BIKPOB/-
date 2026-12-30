@@ -142,7 +142,9 @@ class AdaptiveSelector {
     // Proxy-only and TCP preflight results never teach the system VPN policy.
     if (outcome == 'verified' || outcome == 'usable') {
       sourceReliability.observe(server, context, verifiedVpn:true, now:clock);
-    } else if (outcome == 'unconfirmed' || outcome == 'slow_or_unstable') {
+    } else if (outcome == 'slow_or_unstable') {
+      // Only a completed VPN-quality measurement can be negative evidence.
+      // An unconfirmed attempt is censored: it may be local, transient or blocked.
       sourceReliability.observe(server, context, verifiedVpn:false,
         attemptedButUnconfirmed:true, now:clock);
     }
@@ -189,7 +191,7 @@ class AdaptiveSelector {
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(minutes: 10)) { continue; }
       if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
-      if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') return false;
+      if (row['outcome'] == 'slow_or_unstable') return false;
     }
     final scopeId = _learningScopeId(context);
     for (final row in _relatedRows(sameNetwork, id)) {
@@ -246,9 +248,7 @@ class AdaptiveSelector {
           good += weight;
         case 'proxy_verified':
           good += weight * .4; // HTTPS via proxy, not verified system TUN.
-        case 'unconfirmed':
-          bad += weight * .35; // A timeout is weak evidence under censorship.
-        case 'slow_or_unstable':
+                case 'slow_or_unstable':
           bad += weight * .65;
         default:
           break;
@@ -282,7 +282,7 @@ class AdaptiveSelector {
       final age = clock.difference(stamp);
       if (age.isNegative) return 0;
       if ((entry['outcome'] == 'verified' || entry['outcome'] == 'usable' || entry['outcome'] == 'proxy_verified') && age < const Duration(hours: 24)) return 1;
-      if ((entry['outcome'] == 'proxy_unconfirmed' || entry['outcome'] == 'unconfirmed' || entry['outcome'] == 'slow_or_unstable' || entry['outcome'] == 'preflight_unreachable') &&
+      if ((entry['outcome'] == 'proxy_unconfirmed' || entry['outcome'] == 'slow_or_unstable' || entry['outcome'] == 'preflight_unreachable') &&
           age < const Duration(minutes: 10)) { return -1; }
       return 0;
     }
