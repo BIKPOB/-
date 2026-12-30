@@ -138,3 +138,15 @@ ICMP — только hint. Для UDP endpoint отсутствие ICMP не �
 ## 5. Известные ограничения
 
 Это спецификация разработки, а не доказательство, что LinUCB/Thompson Sampling автоматически лучше нейросети. Выбор победителя определяется экспериментами. Модель не должна обещать оптимальный сервер, когда данные не позволяют отличить кандидатов; в таком случае нужна безопасная исследовательская попытка и явная неопределённость.
+
+
+## 6. Research update — 2026-12-30
+
+Two primary research results refine the candidate comparison:
+
+- Agrawal & Goyal, *Thompson Sampling for Contextual Bandits with Linear Payoffs*, ICML/PMLR 2013: gives high-probability regret guarantees for a stochastic contextual linear-payoff setting. This supports Contextual Thompson Sampling as a serious baseline, but the assumptions do not establish robustness to abrupt VPN/network regime changes or censored tunnel outcomes. https://proceedings.mlr.press/v28/agrawal13.html
+- Liu, Van Roy & Xu, *Nonstationary Bandit Learning via Predictive Sampling*, AISTATS/PMLR 2023: shows that ordinary Thompson Sampling can perform poorly in nonstationary environments when information loses value at different rates; predictive sampling explicitly accounts for information staleness. Quiet VPN has this nonstationarity (network handovers, changing carrier paths, endpoint churn and censorship), so plain TS must not be presumed the winner. https://proceedings.mlr.press/v206/liu23e.html
+
+### Consequence for Quiet VPN
+
+The evaluation matrix must include at least: current neural selector, simple context-scoped recency baseline, LinUCB, contextual Thompson Sampling, and a discounted/sliding-window or change-aware variant. Keep separate Wi-Fi/mobile scopes and compare performance after controlled regime changes. Measure both selection quality and probability calibration (Brier score/log loss); do not choose a model from cumulative success rate alone. The 2023 result motivates testing recency/change adaptation, not copying predictive sampling without checking its computational cost and fit to our small on-device data.
