@@ -1,4 +1,4 @@
-param([ValidateSet('network','tunnel','prepare','cleanup','check')][string]$Operation,
+param([ValidateSet('network','tunnel','prepare','cleanup','recover','check')][string]$Operation,
       [string]$Path, [ValidateSet('QuietVPN-Xray','QuietVPN-AWG')][string]$Alias='QuietVPN-Xray')
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -40,6 +40,22 @@ function Get-NetworkFingerprint([string]$AdapterGuid,[string]$ProfileName,[strin
  try { return ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-','') }
  finally { $hash.Dispose() }
 }
+function Get-EthernetFingerprint([string]$AdapterGuid,[string]$Gateway,[string]$Prefix) {
+ # Ethernet display profile and DNS can refresh independently of the physical LAN.
+ $identity="ethernet|adapter=$AdapterGuid|gw=$Gateway|prefix=$Prefix"
+ $hash=[System.Security.Cryptography.SHA256]::Create()
+ try { return ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity)))).Replace('-','') }
+ finally { $hash.Dispose() }
+}
+function Get-WintunInstanceId([string]$Name) {
+ if($Name -ne 'QuietVPN-Xray'){throw 'Wintun recovery is restricted to the Quiet VPN Xray adapter'}
+ $md5=[Security.Cryptography.MD5]::Create()
+ try {
+  $bytes=$md5.ComputeHash([Text.Encoding]::UTF8.GetBytes($Name))
+  $guid=[guid]::new($bytes)
+  return "SWD\Wintun\$($guid.ToString('B').ToUpperInvariant())"
+ } finally { $md5.Dispose() }
+}
 function Get-WifiCenterFrequency([Nullable[uint32]]$Channel,[int]$Build=[Environment]::OSVersion.Version.Build) {
  if($null -eq $Channel) { return $null }
  # Windows 11 can use 6 GHz, whose channel numbers overlap 2.4/5 GHz.
@@ -58,9 +74,14 @@ switch ($Operation) {
   # Exercise the native WLAN API binding without requiring a Wi-Fi adapter on CI.
   $null=Get-WifiChannel ([guid]::Empty)
   $same=Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24'
-  if($same -ne (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24')){throw 'Network fingerprint is not stable'}
-  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '198.51.100.1' '192.0.2.53' '4:24')){throw 'Different gateways shared a network fingerprint'}
-  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.54' '4:24')){throw 'Different DNS networks shared a fingerprint'}
+  if($same -ne (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.53' '4:24')){throw 'Wi-Fi fingerprint is not stable'}
+  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '198.51.100.1' '192.0.2.53' '4:24')){throw 'Different Wi-Fi gateways shared a fingerprint'}
+  if($same -eq (Get-NetworkFingerprint 'adapter' 'profile' '192.0.2.1' '192.0.2.54' '4:24')){throw 'Different Wi-Fi DNS networks shared a fingerprint'}
+  $ethernet=Get-EthernetFingerprint 'adapter' '192.0.2.1' '4:24'
+  if($ethernet -ne (Get-EthernetFingerprint 'adapter' '192.0.2.1' '4:24')){throw 'Ethernet fingerprint is not stable'}
+  if($ethernet -eq (Get-EthernetFingerprint 'adapter' '198.51.100.1' '4:24')){throw 'Different Ethernet gateways shared a fingerprint'}
+  if($ethernet -eq (Get-EthernetFingerprint 'adapter' '192.0.2.1' '4:25')){throw 'Different Ethernet prefixes shared a fingerprint'}
+  if((Get-WintunInstanceId 'QuietVPN-Xray') -ne 'SWD\Wintun\{2C34925D-3ABB-6775-E2E3-E18770E8E504}') {throw 'Wrong deterministic Wintun instance ID'}
   $cases=@(
    @{channel=1;expected=2412}, @{channel=6;expected=2437},
    @{channel=11;expected=2462}, @{channel=14;expected=2484},
@@ -76,7 +97,7 @@ switch ($Operation) {
     throw "Wrong Wi-Fi frequency for channel $($case.channel): $actual"
    }
   }
-  @{admin=$true;wlanHelper=$true;fingerprint=$true} | ConvertTo-Json -Compress
+  @{admin=$true;wlanHelper=$true;fingerprint=$true;wintunIdentity=$true} | ConvertTo-Json -Compress
  }
  'prepare' {
   New-Item -ItemType Directory -Force -Path $Path | Out-Null
@@ -109,7 +130,13 @@ switch ($Operation) {
    $ipConfig.IPv4Address | ForEach-Object { "4:$($_.PrefixLength)" }
    $ipConfig.IPv6Address | ForEach-Object { "6:$($_.PrefixLength)" }
   ) | Where-Object { $_ } | Sort-Object
+  # Keep the legacy learning/session key byte-for-byte stable so existing
+  # Windows training data remains addressable. Use a separate cancellation
+  # identity that ignores transient Ethernet profile/DNS refreshes.
   $session=Get-NetworkFingerprint ([string]$a.InterfaceGuid) ([string]$profile.Name) ($gateways -join ',') ($dns -join ',') ($prefixes -join ',')
+  $connectionIdentity=if($type -eq 'ethernet') {
+   Get-EthernetFingerprint ([string]$a.InterfaceGuid) ($gateways -join ',') ($prefixes -join ',')
+  } else {$session}
   # Inspect routes, not merely the presence of an Up virtual adapter.
   $virtual=@(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and !$_.HardwareInterface })
   $external=@(Get-NetRoute -ErrorAction Stop | Where-Object { $_.InterfaceIndex -in $virtual.ifIndex -and !(Test-LocalOnlyPrefix $_.DestinationPrefix) })
@@ -120,7 +147,7 @@ switch ($Operation) {
   $wifiMhz=if($type -eq 'wifi'){Get-WifiCenterFrequency (Get-WifiChannel ([guid]$a.InterfaceGuid))}else{$null}
   $linkMbps=[int]([double]$a.ReceiveLinkSpeed / 1000000)
   if($linkMbps -le 0){$linkMbps=$null}
-  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;wifiMhz=$wifiMhz;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
+  @{physicalInterface=[string]$a.Name;physicalInterfaceIndex=[int]$a.ifIndex;physicalInterfaceIndices=@([int[]]$physical.ifIndex);ipv6=$ipv6;forwarding=$forwarding;foreignVpn=(@($external | Where-Object InterfaceAlias -notin @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);type=$type;session=$session;connectionIdentity=$connectionIdentity;wifiMhz=$wifiMhz;linkMbps=$linkMbps;ownVpn=(@($external | Where-Object InterfaceAlias -in @('QuietVPN-Xray','QuietVPN-AWG')).Count -gt 0);vpnPresent=($external.Count -gt 0);ambiguous=($routes.Count -eq 0 -or ($routes.Count -gt 1 -and (Get-CombinedMetric $routes[0]) -eq (Get-CombinedMetric $routes[1])))} | ConvertTo-Json -Compress
  }
  'tunnel' {
   $a=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
@@ -130,6 +157,33 @@ switch ($Operation) {
   if(!$routes.Count){ @{ready=$false} | ConvertTo-Json -Compress; break }
   $s=Get-NetAdapterStatistics -Name $Alias
   @{ready=$true;address=$ip.IPAddress;received=[long]$s.ReceivedBytes;sent=[long]$s.SentBytes} | ConvertTo-Json -Compress
+ }
+ 'recover' {
+  # Called only after Xray reports Wintun ERROR_ALREADY_EXISTS.
+  # Never remove a device while this installation still owns an Xray process.
+  $xrayPath=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'xray.exe'))
+  $owners=@(Get-CimInstance Win32_Process -Filter "Name='xray.exe'" -ErrorAction Stop |
+    Where-Object { $_.ExecutablePath -and ([IO.Path]::GetFullPath([string]$_.ExecutablePath) -ieq $xrayPath) })
+  if($owners.Count){throw 'Xray still owns the Wintun adapter; refusing device removal'}
+  $instanceId=Get-WintunInstanceId $Alias
+  $adapter=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
+  $device=Get-PnpDevice -InstanceId $instanceId -ErrorAction SilentlyContinue
+  $visibleBefore=($null -ne $adapter -or $null -ne $device)
+  $pnputil=Join-Path $env:SystemRoot 'System32\pnputil.exe'
+  $null=& $pnputil /remove-device $instanceId 2>&1
+  $removeExit=$LASTEXITCODE
+  # Some orphaned Wintun device objects are absent from PnP enumeration.
+  # A failed pnputil lookup is fatal only when Windows still exposes the adapter.
+  if($removeExit -ne 0 -and $visibleBefore){throw "Wintun device removal failed ($removeExit)"}
+  $removed=$false
+  for($i=0;$i -lt 40;$i++){
+   $adapter=Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
+   $device=Get-PnpDevice -InstanceId $instanceId -ErrorAction SilentlyContinue
+   if(!$adapter -and !$device){$removed=$true;break}
+   Start-Sleep -Milliseconds 250
+  }
+  if(!$removed){throw 'Wintun orphan removal was not confirmed'}
+  @{removed=($removeExit -eq 0);visibleBefore=$visibleBefore;verified=$true} | ConvertTo-Json -Compress
  }
  'cleanup' {
   # Touch only the interface owned by this application, never physical adapters.

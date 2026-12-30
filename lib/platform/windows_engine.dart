@@ -32,6 +32,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     _bypassSites = normalized;
   }
   Process? _xray;
+  Future<void>? _xrayOutput;
   Process? _wfpGateProcess;
   StreamSubscription<String>? _wfpGateOutput;
   bool _wfpGateActive = false, _wfpGateLost = false, _switching = false, _internalSwitchDisconnect = false;
@@ -374,6 +375,76 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
     } finally { p.kill(); }
   }
 
+  Future<void> _startXrayTunnel(Map<String,dynamic> config, int token) async {
+    final p = await Process.start(_file('xray.exe'), ['run', '-config', 'stdin:'],
+      workingDirectory: '$_root\\engines', runInShell: false);
+    if (token != _epoch) { p.kill(); await p.exitCode; return; }
+    _xray = p;
+    final log = XraySessionLog();
+    _log = log;
+    final started = Completer<bool>();
+    String? startupFailure;
+    final output = Future.wait([
+      _captureStream(p.stdout, log, onStarted: () {
+        if (!started.isCompleted) started.complete(true);
+      }),
+      _captureStream(p.stderr, log, onStarted: () {
+        if (!started.isCompleted) started.complete(true);
+      }),
+    ]).then((_) {});
+    _xrayOutput = output;
+    final exited = p.exitCode.then((code) async {
+      await output;
+      if (identical(_xray, p)) _xray = null;
+      startupFailure = 'Xray завершился, код $code; журнал: ${log.bytes} байт; ${log.summary}';
+      if (!started.isCompleted) started.complete(false);
+      // A process that exits before the "started" marker is handled by the
+      // awaited startup future below. Once started, an unexpected exit is an
+      // asynchronous tunnel failure and must still be reported.
+      if (log.started && token == _epoch && !_stopping) {
+        _emit(ConnectionState.error, startupFailure!);
+      }
+      return code;
+    });
+    try {
+      p.stdin.write(jsonEncode(config));
+      await p.stdin.flush();
+      await p.stdin.close();
+      final ready = await started.future.timeout(const Duration(seconds: 25), onTimeout: () => false);
+      if (token != _epoch) return;
+      if (!ready) {
+        final code = await exited.timeout(const Duration(milliseconds: 100), onTimeout: () => -9999);
+        throw StateError(startupFailure ??
+            (code == -9999 ? 'Xray не подтвердил запуск за 25 секунд; ${log.summary}' : 'Xray не запустился; ${log.summary}'));
+      }
+    } catch (_) {
+      if (identical(_xray, p)) {
+        p.kill();
+        try { await p.exitCode.timeout(const Duration(seconds: 8)); } catch (_) {}
+      }
+      try { await output.timeout(const Duration(seconds: 3)); } catch (_) {}
+      if (identical(_xray, p)) _xray = null;
+      if (identical(_xrayOutput, output)) _xrayOutput = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _startXrayWithAdapterRecovery(Map<String,dynamic> config, int token) async {
+    try {
+      await _startXrayTunnel(config, token);
+    } catch (_) {
+      if (token != _epoch || !_log.hasWintunAdapterCollision) rethrow;
+      // Xray's pinned Windows TUN implementation first opens the named Wintun
+      // adapter, then creates it. A stale hidden PnP instance can make both
+      // operations fail with ERROR_ALREADY_EXISTS. Remove only our exact
+      // deterministic QuietVPN-Xray device, and only after its Xray owner exits.
+      await _system('recover');
+      if (token != _epoch) return;
+      _emit(ConnectionState.connecting, 'Windows: восстановлен остаточный Wintun-адаптер; повторный запуск Xray');
+      await _startXrayTunnel(config, token);
+    }
+  }
+
   Process? _candidateCore;
   @override Future<String> resolveCandidate(String host) async {
     final addresses=await InternetAddress.lookup(host);
@@ -478,29 +549,7 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
           physicalInterface: network['physicalInterface'] as String, ipv6: network['ipv6'] == true);
         await _validateConfig(config);
         if (token != _epoch) return;
-        final p = await Process.start(_file('xray.exe'), ['run', '-config', 'stdin:'],
-          workingDirectory: '$_root\\engines', runInShell: false);
-        if (token != _epoch) { p.kill(); await p.exitCode; return; }
-        _xray = p;
-        final log = _log;
-        final started = Completer<bool>();
-        String? startupFailure;
-        void onStarted() { if (!started.isCompleted) started.complete(true); }
-        final output = Future.wait([
-          _captureStream(p.stdout,log,onStarted:onStarted),
-          _captureStream(p.stderr,log,onStarted:onStarted),
-        ]);
-        unawaited(p.exitCode.then((code) async {
-          await output;
-          if (identical(_xray,p)) _xray = null;
-          startupFailure = 'Xray завершился, код $code; журнал: ${log.bytes} байт; ${log.summary}';
-          if (!started.isCompleted) started.complete(false);
-          if (log.started && token == _epoch && !_stopping) _emit(ConnectionState.error, startupFailure!);
-        }));
-        p.stdin.write(jsonEncode(config)); await p.stdin.flush(); await p.stdin.close();
-        final ready = await started.future.timeout(const Duration(seconds:25),onTimeout:()=>false);
-        if (token != _epoch) return;
-        if (!ready) throw StateError(startupFailure ?? 'Xray не подтвердил завершение запуска; ${log.summary}');
+        await _startXrayWithAdapterRecovery(config, token);
       }
       unawaited(_verify(token));
     } catch (_) { rethrow; }
@@ -549,7 +598,15 @@ class WindowsEngine implements VpnEngine, TrafficSource, DesktopCapabilities, Re
       await stopCandidates();
       if (_protocol == 'wireguard') await _stopAwg();
       final p = _xray;
-      if (p != null) { p.kill(); await p.exitCode.timeout(const Duration(seconds: 8)); _xray = null; }
+      if (p != null) {
+        p.kill();
+        await p.exitCode.timeout(const Duration(seconds: 8));
+      }
+      // Drain both Xray streams before the next attempt. Process exit alone is
+      // not enough: late TUN errors and adapter-close diagnostics arrive on EOF.
+      await _xrayOutput?.timeout(const Duration(seconds: 3));
+      _xray = null;
+      _xrayOutput = null;
       await _system('cleanup');
       final config = File('$_privateDir\\QuietVPN-AWG.conf');
       if (await config.exists()) await config.delete();

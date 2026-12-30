@@ -3,10 +3,10 @@ import 'package:crypto/crypto.dart' as crypto;
 
 /// A transient snapshot. Android's link estimates are not measured VPN speed.
 class NetworkContext {
-  const NetworkContext({this.type = 'other', this.session = '', this.historyKey, this.signal, this.linkMbps,
+  const NetworkContext({this.type = 'other', this.session = '', this.historyKey, this.connectionIdentity, this.signal, this.linkMbps,
     this.ambiguous = false, this.vpnPresent = false, this.ownVpn = false, this.foreignVpn, this.extended = false, this.phoneGranted = false, this.wifiMhz, this.radio, this.mobileSignal, this.operator, this.operatorName, this.simOperator, this.simOperatorName, this.operatorSource, this.downKbps, this.upKbps, this.metered, this.roaming, this.validated});
   final String type, session;
-  final String? historyKey;
+  final String? historyKey, connectionIdentity;
   final bool ambiguous, vpnPresent, extended, phoneGranted, ownVpn;
   final bool? foreignVpn;
   bool get hasForeignVpn => foreignVpn ?? (vpnPresent && !ownVpn);
@@ -55,7 +55,7 @@ class NetworkContext {
   final int? signal, downKbps, upKbps, linkMbps;
   final bool? metered, roaming, validated;
   factory NetworkContext.fromMap(Map<dynamic, dynamic> m) => NetworkContext(
-    historyKey: m['historyKey'] as String?, extended: m['extended'] == true, phoneGranted: m['phoneGranted'] == true,
+    historyKey: m['historyKey'] as String?, connectionIdentity: m['connectionIdentity'] as String?, extended: m['extended'] == true, phoneGranted: m['phoneGranted'] == true,
     wifiMhz: m['wifiMhz'] as int?, radio: m['radio'] as int?, mobileSignal: m['mobileSignal'] as int?, operator: m['operator'] as String?,
     operatorName: m['operatorName'] as String?, simOperator: m['simOperator'] as String?,
     simOperatorName: m['simOperatorName'] as String?, operatorSource: m['operatorSource'] as String?,
@@ -63,7 +63,23 @@ class NetworkContext {
     vpnPresent: m['vpnPresent'] == true, ownVpn: m['ownVpn'] == true, foreignVpn: m['foreignVpn'] as bool?, ambiguous: m['ambiguous'] == true, type: m['type'] as String? ?? 'other', session: m['session'] as String? ?? '',
     signal: m['signal'] as int?, downKbps: m['downKbps'] as int?, upKbps: m['upKbps'] as int?,
     metered: m['metered'] as bool?, roaming: m['roaming'] as bool?, validated: m['validated'] as bool?);
-  bool sameConnection(NetworkContext other) => type == other.type && session == other.session;
+  bool sameConnection(NetworkContext other) {
+    if (type != other.type) return false;
+    // Compare the stable live-route identity only when both snapshots provide
+    // it. Older persisted baselines and Android snapshots retain session semantics.
+    if (connectionIdentity != null && other.connectionIdentity != null) {
+      return connectionIdentity == other.connectionIdentity;
+    }
+    return session == other.session;
+  }
+  String connectionChangeSummary(NetworkContext other) {
+    if (type != other.type) return 'тип сети $type → ${other.type}';
+    final before = connectionIdentity ?? session;
+    final after = other.connectionIdentity ?? other.session;
+    if (before == after) return 'идентификатор маршрута не изменился';
+    String shortKey(String value) => persistedKey(value).substring(0, 8);
+    return 'идентификатор маршрута ${shortKey(before)} → ${shortKey(after)}';
+  }
   List<double> get features => [
     signal == null ? 0 : ((signal! + 100) / 70).clamp(0, 1).toDouble(), signal == null ? 0 : 1,
     downKbps == null ? 0 : (downKbps! / 100000).clamp(0, 1).toDouble(),

@@ -17,6 +17,7 @@ class SearchProgress {
   bool deep = false;
   DateTime? startedAt;
   int round = 0, total = 0, completed = 0;
+  String stage = 'серверов';
   void start(bool isDeep, DateTime now) {
     deep = isDeep;
     startedAt = now;
@@ -25,6 +26,7 @@ class SearchProgress {
 
   void beginRound(int value) {
     round = value;
+    stage = 'подготовка очереди';
     total = 0;
     completed = 0;
   }
@@ -40,7 +42,7 @@ class SearchProgress {
   String label(DateTime now) => deep
       ? (total == 0
             ? 'Раунд $round/4 · подготовка очереди'
-            : 'Раунд $round/4 · проверено $completed/$total')
+            : 'Раунд $round/4 · $stage: $completed/$total')
       : '${steps(now)}/15 сек.';
 }
 

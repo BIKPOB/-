@@ -11,7 +11,7 @@ class LatencyIndicator extends StatelessWidget {
     final verified = result?.protocolVerified == true;
     final ms = result?.milliseconds;
     final color = verified && ms != null ? (ms <= 100 ? Colors.green : ms <= 250 ? Colors.yellow : Colors.red) : Colors.grey;
-    final label = verified ? 'HTTPS · $ms мс' : (result?.method == 'HTTPS через сервер' || result?.method == 'HTTPS через VPN') ? 'Проверка устарела' : result?.method.startsWith('WireGuard:') == true ? 'Нужна проверка туннеля' : switch (result?.state) {
+    final label = verified ? 'HTTPS · $ms мс' : result?.method.startsWith('ICMP до узла') == true && ms != null ? 'ICMP · $ms мс (узел)' : (result?.method == 'HTTPS через сервер' || result?.method == 'HTTPS через VPN') ? 'Проверка устарела' : result?.method.startsWith('WireGuard:') == true ? 'Нужна проверка туннеля' : switch (result?.state) {
       Reachability.reachable => 'Адрес отвечает · VPN не проверен',
       Reachability.unreachable => result?.checkedAt != null ? 'HTTPS не подтверждён' : 'Нет ответа · VPN не проверен',
       Reachability.paused => 'Проверка приостановлена',

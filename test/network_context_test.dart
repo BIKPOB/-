@@ -29,10 +29,35 @@ void main() {
     expect(network.sameConnection(const NetworkContext(type: 'ethernet', session: 'same')), true);
   });
 
+  test('Ethernet route identity ignores DNS/profile refresh without changing learning keys', () {
+    const before = NetworkContext(type:'ethernet', session:'legacy-profile-dns-a',
+      connectionIdentity:'stable-ethernet-route');
+    const after = NetworkContext(type:'ethernet', session:'legacy-profile-dns-b',
+      connectionIdentity:'stable-ethernet-route');
+    expect(before.sameConnection(after), isTrue,
+      reason:'Transient DNS/profile metadata must not abort a search on the same Ethernet route');
+    expect(before.environmentKey, isNot(after.environmentKey),
+      reason:'Persistent learning scope remains on the legacy session key; do not silently remap stored data');
+    expect(before.sameConnection(const NetworkContext(type:'ethernet',
+      session:'different', connectionIdentity:'different-gateway-or-prefix')), isFalse);
+  });
+
   test('signal fluctuation keeps session, changing Wi-Fi cancels session', () {
     const a = NetworkContext(type: 'wifi', session: '1', signal: -60);
     expect(a.sameConnection(const NetworkContext(type: 'wifi', session: '1', signal: -85)), isTrue);
     expect(a.sameConnection(const NetworkContext(type: 'wifi', session: '2')), isFalse);
+  });
+
+  test('network change diagnostics expose only short hashes', () {
+    const before = NetworkContext(type:'ethernet', session:'raw-session-one',
+      connectionIdentity:'raw-private-one');
+    const after = NetworkContext(type:'ethernet', session:'raw-session-two',
+      connectionIdentity:'raw-private-two');
+    final summary = before.connectionChangeSummary(after);
+    expect(summary, contains('идентификатор маршрута'));
+    expect(summary, isNot(contains('raw-private-one')));
+    expect(summary, isNot(contains('raw-private-two')));
+    expect(summary, matches(RegExp(r'[0-9a-f]{8} → [0-9a-f]{8}')));
   });
 
   test('missing and weak signal are distinct and features remain bounded', () {

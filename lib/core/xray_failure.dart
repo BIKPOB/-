@@ -79,5 +79,13 @@ class XraySessionLog {
     if (combined.contains('Failed to start:')) reasons.add('Ошибка запуска Xray');
     _tail = combined.length > 4096 ? combined.substring(combined.length - 4096) : combined;
   }
+  /// True only for the Wintun adapter collision, not every generic
+  /// ERROR_ALREADY_EXISTS from an unrelated Windows subsystem.
+  bool get hasWintunAdapterCollision {
+    final lower = _tail.toLowerCase();
+    return lower.contains('wintun') &&
+        (lower.contains('cannot create a file when that file already exists') ||
+         lower.contains('0x000000b7'));
+  }
   String get summary => reasons.isEmpty ? 'Причина не классифицирована' : reasons.join('; ');
 }

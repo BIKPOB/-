@@ -52,8 +52,8 @@ class VpnViewModel extends ChangeNotifier {
        _catalogLoader = catalogLoader ?? PublicCatalog.shared.load,
        _autoRefreshCatalog = catalogLoader == null,
        _quickCatalogLoader = catalogLoader ?? PublicCatalog.shared.local,
-       _networkReader = networkReader, _autoMonitor = autoMonitor ?? ServerMonitor(tcpOnly: true),
-       _backgroundMonitor = backgroundMonitor ?? ServerMonitor(tcpOnly: true);
+       _networkReader = networkReader, _autoMonitor = autoMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: Platform.isAndroid),
+       _backgroundMonitor = backgroundMonitor ?? ServerMonitor(tcpOnly: true, icmpForUdp: Platform.isAndroid);
   final Future<PublicCatalogResult> Function() _catalogLoader;
   final bool _autoRefreshCatalog;
   Future<void> _refreshRecoveryCatalog() async {
@@ -76,7 +76,9 @@ class VpnViewModel extends ChangeNotifier {
   List<VpnServer> _imports = [];
   List<VpnServer> get servers => _imports;
   bool fastestFirst = true;
-  List<VpnServer> get filtered => sortedServers(servers.where((s) =>
+  List<VpnServer>? _filteredCache;
+  void _invalidateServerList() { _filteredCache = null; }
+  List<VpnServer> get filtered => _filteredCache ??= sortedServers(servers.where((s) =>
       (country == null || s.country == country) &&
       (protocolFilter == null || s.protocol == protocolFilter)));
 
@@ -88,7 +90,9 @@ class VpnViewModel extends ChangeNotifier {
     if (!fastestFirst) return indexed.map((e) => e.value).toList();
     int? ms(VpnServer server) {
       final result = serverHealth(server);
-      return result?.protocolVerified == true ? result?.milliseconds : null;
+      if (result?.protocolVerified == true) return result?.milliseconds;
+      if (server.protocol == 'wireguard' && result?.state == Reachability.reachable && result?.method.startsWith('ICMP до узла') == true) return result?.milliseconds;
+      return null;
     }
     indexed.sort((a, b) {
       final left = ms(a.value), right = ms(b.value);
@@ -100,7 +104,7 @@ class VpnViewModel extends ChangeNotifier {
     });
     return indexed.map((e) => e.value).toList();
   }
-  void toggleServerSort() { fastestFirst = !fastestFirst; _notify(); }
+  void toggleServerSort() { fastestFirst = !fastestFirst; _invalidateServerList(); _notify(); }
   Map<String, HealthResult> health = {};
   ConnectionState state = ConnectionState.disconnected;
   String? selectedId, country, message, protocolFilter;
@@ -993,8 +997,8 @@ class VpnViewModel extends ChangeNotifier {
           final score = modelScore(b, rightRtt).compareTo(modelScore(a, leftRtt));
           if (score != 0) return score;
         }
-        // Untested UDP is not known-bad, but avoid spending the first 20s on it.
-        return (a.protocol == 'wireguard' ? 1 : 0).compareTo(b.protocol == 'wireguard' ? 1 : 0);
+        // Protocol fairness is handled by ConnectionStrategy; never penalize WireGuard globally.
+        return 0;
       }
       // Wide funnel: cheap TCP probes narrow a larger, endpoint-deduplicated slice
       // before the expensive Xray stage, which only ever sees the survivors.
@@ -1092,7 +1096,13 @@ class VpnViewModel extends ChangeNotifier {
         latency.addAll(await _autoMonitor.sample(unavailable));
         if (cancelled()) return;
       }
-      if (!context.sameConnection(await _network())) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
+      final afterPreflight = await _network();
+      if (!context.sameConnection(afterPreflight)) {
+        final reason = context.connectionChangeSummary(afterPreflight);
+        autoStatus = 'Сеть изменилась — запустите подбор заново · $reason';
+        autoAttemptReports.add('Контроль сети после предварительной проверки: $reason');
+        return;
+      }
       if (cancelled()) return;
       final preflightRejected = widePrefilter
           ? ConnectionStrategy.tcpPreflightFailures(candidates, latency)
@@ -1132,8 +1142,7 @@ class VpnViewModel extends ChangeNotifier {
         // Proven tunnel checks outrank predictions, with two reserved slots.
         // A bounded UCB-like source estimator ranks other source/protocol
         // pairs and one slot explores an under-observed source.
-        final historical = pool.where((s) =>
-          s.protocol != 'wireguard' && _selector.workedBefore(s, context, now:rankingTime)).toList()
+        final historical = pool.where((s) => _selector.workedBefore(s, context, now:rankingTime)).toList()
             ..sort((a, b) {
               final order = rank(a, b, null);
               return order != 0 ? order : experienceOf(b).compareTo(experienceOf(a));
@@ -1163,7 +1172,8 @@ class VpnViewModel extends ChangeNotifier {
       // Quick search without a proven server: screen up to a whole group in parallel through
       // the candidate core and stop at the first that passes, instead of paying up to 5 s
       // per dead server in a sequential tunnel loop. A proven server still goes first, as before.
-      final quickFirstWins = !deep && !_searchRecovery && engine is CandidateHost && !ordered.any((s) => priority(s) == 1);
+      final quickFirstWins = !deep && !_searchRecovery && engine is CandidateHost &&
+          (Platform.isAndroid || !ordered.any((s) => priority(s) == 1));
       if(engine is CandidateHost && (_searchRecovery || quickFirstWins || (deep && !ordered.any((s) => priority(s) == 1)))) {
         final lab=_candidateLab = CandidateLab(engine as CandidateHost,recovery:_searchRecovery,
           resolveCache:_resolveCache,resolveScope:context.environmentKey);
@@ -1195,12 +1205,17 @@ class VpnViewModel extends ChangeNotifier {
         autoAttemptReports.add('Профиль сети: таймаут HTTPS через прокси ${_searchRecovery ? 3 : analysis?.candidateTimeout.inSeconds??6} с; '
           '${analysis?.preferLiteralEndpoint==true?"IP-адреса серверов получают приоритет из-за неподтверждённого системного DNS":"имена и IP сохраняются в подборе"}; '
           'замеров скорости ${_searchRecovery || quickFirstWins ? 0 : deep || analysis?.extraSpeedSample==true?3:2}');
+        searchProgress.stage = 'прокси-профили';
         searchProgress.total = proxyPool.length; searchProgress.completed = 0;
         final xrayClock = Stopwatch()..start();
-        final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,policy:SelectionPolicy(
+        final quickScreenSeconds = Platform.isAndroid && proxyPool.any((server) => (latency[server.id]?.milliseconds ?? 0) >= 500) ? 4 : 3;
+        autoAttemptReports.add('Предварительный скрининг: до ${proxyPool.length} прокси-профилей; это количество, не секунды. WireGuard здесь не фильтруется прокси-тестом и идёт в отдельную очередь реального туннеля.');
+        final findings=await lab.run(proxyPool,deep:deep,healthOnly:_searchRecovery,metered:context.metered!=false,target:targetBytesPerSecond,analysis:analysis,
+          latencyHints:Platform.isAndroid ? {for (final server in proxyPool) if (latency[server.id]?.milliseconds != null) server.id:latency[server.id]!.milliseconds!} : const {},policy:SelectionPolicy(
             fastCandidates:_policy.fastCandidates,deepCandidates:_policy.deepCandidates,
-            fastSeconds:quickFirstWins ? SelectionPolicy.quickFirstWinsSeconds(
-              _searchDeadline!.difference(DateTime.now()).inSeconds)
+            fastSeconds:quickFirstWins ? (Platform.isAndroid
+              ? min(quickScreenSeconds, max(1, _searchDeadline!.difference(DateTime.now()).inSeconds - 11))
+              : SelectionPolicy.quickFirstWinsSeconds(_searchDeadline!.difference(DateTime.now()).inSeconds))
               : min(_searchRecovery ? 5 : _policy.fastSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)),
             deepSeconds:min(_searchRecovery ? 18 : _policy.deepSeconds,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds))),
           onAttempt:attempted, firstWins:quickFirstWins, routeValid:validRoute, status:(value){autoStatus=value;_notify();},
@@ -1247,7 +1262,7 @@ class VpnViewModel extends ChangeNotifier {
           ].where((s)=>seen.add(ConnectionStrategy.profileKey(s))).take(deep ? 8 : 16).toList();
         }
         autoAttemptReports.add('Прокси: в выборке ${proxyPool.length}, результатов ${findings.length}, '
-          'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? 8 : 6}; '
+          'подтверждено ${usable.length}. Очередь VPN: ${ordered.length}/${deep ? ConnectionStrategy.deepTunnelLimit : ConnectionStrategy.quickTunnelLimit}; '
           'неподтверждённые кандидаты требуют проверки туннеля.');
         autoAttemptReports.add('Воронка: ${searchTrace.summary}');
         if(ordered.isEmpty) {
@@ -1256,12 +1271,13 @@ class VpnViewModel extends ChangeNotifier {
           return;
         }
       }
+      searchProgress.stage = 'VPN-попытки';
       searchProgress.total = ordered.length;
       searchProgress.completed = 0;
       final finalists = <({VpnServer server, double utility, int speed, bool qualified})>[];
-      autoPlan = '${_selectionTarget == null && !_requiresSpeed ? '' : 'Цель скорости: ${(targetBytesPerSecond * 8 / 1000000).toStringAsFixed(1)} Мбит/с · '}${deep ? 'Глубокий' : 'Быстрый'} подбор · план: ${ordered.map((s) => s.protocol).join(' → ')}';
+      autoPlan = '${_selectionTarget == null && !_requiresSpeed ? '' : 'Цель скорости: ${(targetBytesPerSecond * 8 / 1000000).toStringAsFixed(1)} Мбит/с · '}${deep ? 'Глубокий' : 'Быстрый'} подбор · очередь: ${ordered.length} · план: ${ordered.map((s) => s.protocol).join(' → ')}';
       autoAttemptReports.add(autoPlan);
-      // Give all eight tunnel attempts their own time after proxy screening.
+      // Keep a bounded per-candidate window after proxy screening; log actual queue size and elapsed time.
       final searchClock = Stopwatch()..start();
       final budget = Duration(seconds:min(deep ? 640 : 120,max(1,_searchDeadline!.difference(DateTime.now()).inSeconds)));
       var attempt = 0;
@@ -1273,11 +1289,18 @@ class VpnViewModel extends ChangeNotifier {
           break;
         }
         if (deep && finalists.where((candidate) => !_requiresSpeed || candidate.qualified).length >= 2) break;
-        if (!context.sameConnection(await _network())) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
+        final beforeAttempt = await _network();
+        if (!context.sameConnection(beforeAttempt)) {
+          final reason = context.connectionChangeSummary(beforeAttempt);
+          autoStatus = 'Сеть изменилась — запуск остановлен · $reason';
+          autoAttemptReports.add('Контроль сети перед попыткой $attempt: $reason');
+          return;
+        }
         if (cancelled()) return;
         await attempted([server]);
         if (cancelled()) return;
         attempt++;
+        final attemptClock = Stopwatch()..start();
         autoStatus = 'ИИ-подбор: попытка $attempt/${ordered.length} · ${server.protocol} · подключение и проверка'; _notify();
         await importProfile(server.profile, server.name, 'ИИ-подбор · ${server.source}', updateFilter: false);
         if (cancelled()) return;
@@ -1290,7 +1313,11 @@ class VpnViewModel extends ChangeNotifier {
         } else {
           final available = _searchDeadline!.difference(DateTime.now());
           if (available <= Duration.zero) break;
-          await _quickAttempt(Duration(milliseconds:min(5000,available.inMilliseconds)));
+          final endpointRtt = latency[server.id]?.milliseconds ?? 0;
+          final attemptLimitMs = Platform.isAndroid
+              ? (endpointRtt >= 500 ? 6000 : 4500)
+              : 5000;
+          await _quickAttempt(Duration(milliseconds:min(attemptLimitMs,available.inMilliseconds)));
         }
         if (_localNetworkFailure) {
           autoStatus = 'Подбор остановлен: ошибка выбора базовой сети, серверы не оценивались';
@@ -1302,6 +1329,7 @@ class VpnViewModel extends ChangeNotifier {
         while (!cancelled() && (state == ConnectionState.connecting || _stopping) && DateTime.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
+        autoAttemptReports.add('Время попытки $attempt: ${attemptClock.elapsed.inSeconds} с · остаток бюджета: ${max(0, budget.inSeconds - searchClock.elapsed.inSeconds)} с');
         if (cancelled()) { if (_nativeNeedsStop) await disconnect(); return; }
         final duringVpn = await _network();
         final sameNetwork = context.sameConnection(duringVpn);
@@ -1426,7 +1454,12 @@ class VpnViewModel extends ChangeNotifier {
         // For failed candidates compare after teardown, before starting the next one.
         final afterVpn = await _network();
         if (cancelled()) return;
-        if (!context.sameConnection(afterVpn)) { autoStatus = 'Сеть изменилась — запустите подбор заново'; return; }
+        if (!context.sameConnection(afterVpn)) {
+          final reason = context.connectionChangeSummary(afterVpn);
+          autoStatus = 'Сеть изменилась — запуск остановлен · $reason';
+          autoAttemptReports.add('Контроль сети после отключения кандидата $attempt: $reason');
+          return;
+        }
         // An unknown launch/probe failure is not a negative server training label.
         if (!sameNetwork) await _remember(server, context, null, 'network_uncertain');
       }
@@ -2139,11 +2172,11 @@ class VpnViewModel extends ChangeNotifier {
   }
   void select(String id) { if (autoSelecting) return; selectedId = id; _notify(); }
   void filterProtocol(String? value) {
-    protocolFilter = value; country = null;
+    protocolFilter = value; country = null; _invalidateServerList();
     _probeEpoch++; monitor.cancel(); _scheduleProbe(immediate: true); _notify();
   }
   void filterCountry(String? value) {
-    country = value; _probeEpoch++; monitor.cancel();
+    country = value; _invalidateServerList(); _probeEpoch++; monitor.cancel();
     _scheduleProbe(immediate: true); _notify();
   }
   void setForeground(bool visible) {
@@ -2369,11 +2402,29 @@ class VpnViewModel extends ChangeNotifier {
       final epoch = _probeEpoch;
       final results = await monitor.sample(servers, onResult: (id, result) {
         if (!_disposed && epoch == _probeEpoch && _foreground) {
-          health[id] = result; _notify();
+          final previous = health[id];
+          health[id] = result;
+          if (previous?.protocolVerified != result.protocolVerified ||
+              (result.protocolVerified && previous?.milliseconds != result.milliseconds)) {
+            _invalidateServerList();
+          }
+          _notify();
         }
       });
       if (_disposed) return;
-      if (epoch == _probeEpoch && _foreground) { health = {...health, ...results}; _notify(); }
+      if (epoch == _probeEpoch && _foreground) {
+        var sortChanged = false;
+        for (final entry in results.entries) {
+          final previous = health[entry.key], next = entry.value;
+          if (previous?.protocolVerified != next.protocolVerified ||
+              (next.protocolVerified && previous?.milliseconds != next.milliseconds)) {
+            sortChanged = true; break;
+          }
+        }
+        health = {...health, ...results};
+        if (sortChanged) _invalidateServerList();
+        _notify();
+      }
       if (epoch == _probeEpoch) _scheduleProbe();
     });
   }
@@ -2385,7 +2436,7 @@ class VpnViewModel extends ChangeNotifier {
       profile: parsed.text, source: 'Импорт', protocol: parsed.protocol);
     final updated = [..._imports.where((s) => s.id != id), server];
     await store.save(updated);
-    _imports = updated; selectedId = id; country = null;
+    _imports = updated; selectedId = id; country = null; _invalidateServerList();
     if (updateFilter) protocolFilter = parsed.protocol;
     message = '${parsed.protocol} профиль импортирован'; _scheduleProbe(immediate: true); _notify();
   }
@@ -2394,7 +2445,7 @@ class VpnViewModel extends ChangeNotifier {
     if (autoSelecting || server == null || server.source != 'Импорт' || activeServer?.id == server.id) return;
     final updated = _imports.where((s) => s.id != server.id).toList();
     await store.save(updated); await store.removeCredentials(server.id);
-    _imports = updated; selectedId = servers.isEmpty ? null : servers.first.id; _notify();
+    _imports = updated; selectedId = servers.isEmpty ? null : servers.first.id; _invalidateServerList(); _notify();
   }
   Future<void> connect(Credentials? credentials, {bool automatic=false}) async {
     if (!automatic) _cancelReserve();
@@ -2530,7 +2581,7 @@ class VpnViewModel extends ChangeNotifier {
     // Only actual HTTPS through the system VPN is a confirmed latency.
     final proof = HealthResult(Reachability.reachable, delayMs, 'HTTPS через VPN', DateTime.now());
     _protocolHealth[ConnectionStrategy.profileKey(server)] = proof;
-    health[server.id] = proof;
+    health[server.id] = proof; _invalidateServerList();
     if (_healthContext == null && !networkContext.vpnPresent &&
         !networkContext.ambiguous && networkContext.type != 'offline') {
       _healthContext = networkContext;
