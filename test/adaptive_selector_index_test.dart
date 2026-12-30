@@ -18,7 +18,7 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
     final age = clock.difference(stamp.toUtc());
     if (age.isNegative || age >= const Duration(minutes: 10)) continue;
     if (row['outcome'] == 'verified' || row['outcome'] == 'usable') break;
-    if (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') {
+    if (row['outcome'] == 'slow_or_unstable') {
         return false;
       }
   }
@@ -32,7 +32,7 @@ bool workedRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now) 
     final exact = row['profile'] == same;
     final sameScope = row['scopeId'] == scopeId || (row['scopeId'] == null && exact);
     if (sameScope &&
-        (row['outcome'] == 'unconfirmed' || row['outcome'] == 'slow_or_unstable') &&
+        row['outcome'] == 'slow_or_unstable' &&
         age < const Duration(minutes: 10)) {
       return false;
     }
@@ -69,8 +69,6 @@ double experienceRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime
         good += weight;
       case 'proxy_verified':
         good += weight * .4;
-      case 'unconfirmed':
-        bad += weight * .35;
       case 'slow_or_unstable':
         bad += weight * .65;
       default:
@@ -103,8 +101,7 @@ int priorityRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime now)
     final outcome = entry['outcome'];
     if ((outcome == 'verified' || outcome == 'usable' || outcome == 'proxy_verified') &&
         age < const Duration(hours: 24)) { return 1; }
-    if ((outcome == 'proxy_unconfirmed' || outcome == 'unconfirmed' ||
-        outcome == 'slow_or_unstable' || outcome == 'preflight_unreachable') &&
+    if ((outcome == 'proxy_unconfirmed' || outcome == 'slow_or_unstable' || outcome == 'preflight_unreachable') &&
         age < const Duration(minutes: 10)) { return -1; }
     return 0;
   }
@@ -228,7 +225,8 @@ void main() {
       model.workedBefore(s, wifi);
       model.recentSpeed(s, wifi);
     }
-    expect(verdicts, AdaptiveSelector.journalLimit);
+    expect(verdicts, 0,
+      reason: 'Unconfirmed outcomes are diagnostic only, not a retry penalty');
     expect(watch.elapsedMilliseconds, lessThan(1500));
   });
 }

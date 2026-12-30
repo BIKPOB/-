@@ -54,7 +54,7 @@ void main() {
     final model = AdaptiveSelector();
     const wifi = NetworkContext(type:'wifi', session:'home');
     const mobile = NetworkContext(type:'mobile', session:'lte');
-    model.record(server, wifi, 'unconfirmed');
+    model.record(server, wifi, 'slow_or_unstable');
     model.record(server, mobile, 'usable', verifiedLatencyMs:50);
     expect(model.workedBefore(server, wifi), isFalse);
     expect(model.workedBefore(server, mobile), isTrue);
@@ -100,7 +100,7 @@ void main() {
     expect(model.experienceScore(server, wifi, now:now), greaterThan(.5));
     model.record(server, wifi, 'preflight_unreachable', now:now); // weak TCP evidence only
     expect(model.workedBefore(server, wifi, now:now), isTrue);
-    model.record(server, wifi, 'unconfirmed', now:now);
+    model.record(server, wifi, 'slow_or_unstable', now:now);
     expect(model.workedBefore(server, wifi, now:now), isFalse);
     expect(model.workedBefore(server, wifiReconnect,
       now:now.add(const Duration(minutes:11))), isTrue);
@@ -179,7 +179,7 @@ void main() {
     expect(model.recentPriority(server, wifi, now: now.subtract(const Duration(seconds: 1))), 0);
     final restored = AdaptiveSelector.decode(model.encode());
     expect(restored.recentPriority(server, wifi, now: now), 1);
-    restored.record(server, wifi, 'unconfirmed');
+    restored.record(server, wifi, 'slow_or_unstable');
     restored.journal.last['time'] = now.toIso8601String();
     expect(restored.recentPriority(server, wifi, now: now), -1);
     expect(restored.recentPriority(server, wifi, now: now.add(const Duration(minutes: 10))), 0);
@@ -239,6 +239,22 @@ void main() {
       slow.observe(server, 'wifi', 50, success: true, reward: .3);
     }
     expect(fast.score(server, 'wifi', 50), greaterThan(slow.score(server, 'wifi', 50)));
+  });
+  test('censored VPN outcomes do not reduce server or source reliability', () {
+    final model = AdaptiveSelector();
+    const wifi = NetworkContext(type: 'wifi', session: 'home');
+    final before = model.sourceReliability.estimate(server, wifi).optimistic;
+    model.record(server, wifi, 'unconfirmed');
+    expect(model.sourceReliability.estimate(server, wifi).optimistic, before);
+    expect(model.experienceScore(server, wifi), closeTo(.5, 1e-12));
+    expect(model.workedBefore(server, wifi), isFalse);
+    expect(model.recentPriority(server, wifi), 0);
+    final withHistory = AdaptiveSelector();
+    final earlier = DateTime.now().toUtc().subtract(const Duration(hours: 1));
+    withHistory.record(server, wifi, 'verified', now: earlier);
+    withHistory.record(server, wifi, 'unconfirmed');
+    expect(withHistory.workedBefore(server, wifi), isTrue,
+      reason: 'A censored attempt must not erase an earlier verified VPN result');
   });
   test('uncertain outcomes are journaled without training and journal stays bounded', () {
     final model = AdaptiveSelector();

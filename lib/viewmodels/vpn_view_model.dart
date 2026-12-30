@@ -337,7 +337,7 @@ class VpnViewModel extends ChangeNotifier {
   /// uncertain network says little about SNI, security or transport.
   void _recordFeatures(VpnServer server, NetworkContext context, String outcome, {double evidence = 1.0}) {
     final success = outcome == 'proxy_verified' || outcome == 'verified' || outcome == 'usable';
-    final failure = outcome == 'proxy_unconfirmed' || outcome == 'unconfirmed' || outcome == 'slow_or_unstable';
+    final failure = outcome == 'proxy_unconfirmed' || outcome == 'slow_or_unstable';
     if ((!success && !failure) || context.type == 'offline') return;
     // Persist server-property evidence by durable learning scope, not the live
     // environment/session key: Wi-Fi bands stay isolated, while mobile carrier
@@ -549,7 +549,7 @@ class VpnViewModel extends ChangeNotifier {
     // as server-specific VPN evidence. Proxy-only, interrupted and ambiguous
     // network observations never become negative labels.
     final confirmedFailure = !proved && !context.ambiguous &&
-        (recorded == 'unconfirmed' || recorded == 'slow_or_unstable');
+        recorded == 'slow_or_unstable';
     if (proved || confirmedFailure) {
       _selector.observe(server, context.type, latency, success:proved,
         context:context, reward:proved ? (reward ?? .65) : 0.0);
