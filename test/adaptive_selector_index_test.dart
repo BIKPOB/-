@@ -61,8 +61,11 @@ double experienceRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime
     if (stamp == null) continue;
     final age = clock.difference(stamp.toUtc());
     if (age.isNegative || age >= const Duration(days: 7)) continue;
-    final weight = (exact ? 1.0 : row['network'] == c.type ? .30 : .12) /
-        (1 + age.inHours / 24.0);
+    final sameScope = row['scopeId'] == crypto.sha256
+        .convert(utf8.encode(c.sourceLearningScope)).toString() ||
+        (row['scopeId'] == null && exact);
+    if (!sameScope) continue;
+    final weight = 1 / (1 + age.inHours / 24.0);
     switch (row['outcome']) {
       case 'verified':
       case 'usable':
