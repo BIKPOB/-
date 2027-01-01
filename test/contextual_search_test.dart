@@ -109,7 +109,7 @@ void main() {
     expect(policy.estimate(server, otherCarrier, now:now).exposure, 0,
       reason:'Mobile evidence must not cross carrier/SIM scopes');
   });
-  test('legacy pooled Wi-Fi evidence survives as a weak prior without masking exploration', () {
+  test('legacy pooled Wi-Fi evidence is not transferred into unknown router scopes', () {
     final server = candidate('legacy', 'shared-source');
     final now = DateTime.utc(2026, 12, 17);
     final legacyKey = sha256.convert(utf8.encode('shared-source|vless|wifi')).toString();
@@ -121,12 +121,11 @@ void main() {
     const wifiB = NetworkContext(type:'wifi', session:'b', historyKey:'router-b');
     final a = restored.estimate(server, wifiA, now:now);
     final b = restored.estimate(server, wifiB, now:now);
-    expect(a.mean, greaterThan(.5));
-    expect(b.mean, greaterThan(.5),
-      reason:'Pre-split Wi-Fi evidence remains available as a weak global Wi-Fi prior');
+    expect(a.mean, .5,
+      reason:'Legacy pooled evidence has no router identity and cannot safely initialize this scope');
+    expect(b.mean, .5);
     expect(a.exposure, 0);
-    expect(b.exposure, 0,
-      reason:'Legacy pooled evidence must not count as evidence for either exact router');
+    expect(b.exposure, 0);
     restored.observe(server, wifiA, verifiedVpn:true, now:now);
     expect(restored.estimate(server, wifiA, now:now).mean,
       greaterThan(restored.estimate(server, wifiB, now:now).mean));
