@@ -84,9 +84,12 @@ double experienceRef(AdaptiveSelector m, VpnServer s, NetworkContext c, DateTime
       if (stamp == null) continue;
       final age = clock.difference(stamp.toUtc());
       if (age.isNegative || age >= const Duration(days: 7)) continue;
-      final exact = proof['networkKey'] == same;
-      good += (exact ? 1.0 : proof['network'] == c.type ? .30 : .12) /
-          (1 + age.inHours / 24.0);
+      final scopeId = crypto.sha256
+          .convert(utf8.encode(c.sourceLearningScope)).toString();
+      final sameScope = proof['scopeId'] == scopeId ||
+          (proof['scopeId'] == null && proof['networkKey'] == same);
+      if (!sameScope) continue;
+      good += 1 / (1 + age.inHours / 24.0);
     }
   }
   return (1 + good) / (2 + good + bad);
