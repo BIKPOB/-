@@ -32,6 +32,17 @@ class ServerMonitor {
     });
   }
   static const _defaultConnectTimeout = Duration(milliseconds: 1500);
+
+  static String _hostKey(String host) {
+    var value = host.trim();
+    if (value.startsWith('[') && value.endsWith(']')) {
+      value = value.substring(1, value.length - 1);
+    }
+    final address = InternetAddress.tryParse(value);
+    if (address != null) return address.address.toLowerCase();
+    if (value.endsWith('.')) value = value.substring(0, value.length - 1);
+    return value.toLowerCase();
+  }
   Future<Map<String, HealthResult>> _sample(List<VpnServer> candidates, int generation,
       void Function(String, HealthResult)? onResult, int parallel, Duration connectTimeout) async {
     // Dart sockets follow the default route. Never grade endpoints through a
@@ -46,13 +57,15 @@ class ServerMonitor {
       }
     }
     final results = <String, HealthResult>{};
-    // Bound parallel sockets/processes, sharing ICMP for profiles on one host.
+    // Bound parallel sockets/processes even when callers request a very wide
+    // sweep. A zero/negative override must not silently disable all workers.
+    final workerLimit = parallel.clamp(1, 32).toInt();
+    // Share ICMP across normalized host names and TCP across normalized
+    // host:port pairs (case and DNS trailing-dot variants are equivalent).
     final pings = <String, Future<int?>>{};
-    // Profiles sharing one host:port need a single TCP connect, not one each.
     final tcpByEndpoint = <String, Future<HealthResult>>{};
     var next = 0;
-    final workerLimit = parallel < 32 ? parallel : 32;
-    final workerCount = icmpForUdp ? (candidates.length < workerLimit ? candidates.length : workerLimit) : (candidates.length < parallel ? candidates.length : parallel);
+    final workerCount = candidates.length < workerLimit ? candidates.length : workerLimit;
     Future<void> worker() async {
       while (next < candidates.length && generation == _generation) {
         final server = candidates[next++];
@@ -62,13 +75,13 @@ class ServerMonitor {
             result = await _probe(server);
           } else if (tcpOnly) {
             result = server.transport == 'tcp'
-              ? await tcpByEndpoint.putIfAbsent('${server.host.toLowerCase()}:${server.port}',
+              ? await tcpByEndpoint.putIfAbsent('${_hostKey(server.host)}:${server.port}',
                   () => _tcp(server, generation, connectTimeout))
               : icmpForUdp
                   ? await _icmpEndpoint(server, generation, pings)
                   : const HealthResult(Reachability.notMeasured, null, 'UDP: требуется проверка туннеля');
           } else {
-            final ms = await pings.putIfAbsent(server.host,
+            final ms = await pings.putIfAbsent(_hostKey(server.host),
               () => (_ping?.call(server.host) ?? _icmp(server.host, generation)));
             if (generation != _generation) return;
             result = ms != null
