@@ -235,6 +235,17 @@ void main() {
     expect(restored.scopeModels[NetworkContext.persistedKey(mobile.sourceLearningScope)]!.trainingSamples, 1);
   });
 
+  test('legacy pooled weights cannot influence context-aware scoring', () {
+    final selector = AdaptiveSelector();
+    const wifi = NetworkContext(type:'wifi', session:'fresh', historyKey:'fresh-router', wifiMhz:5180);
+    final before = selector.score(server, 'wifi', 70, context:wifi);
+    for (var i = 0; i < 50; i++) {
+      selector.observe(server, 'wifi', 70, success:true, reward:.99);
+    }
+    expect(selector.model.trainingSamples, 50);
+    expect(selector.score(server, 'wifi', 70, context:wifi), closeTo(before, 1e-12));
+  });
+
   test('contextual score cannot be influenced by another Wi-Fi or mobile scope', () {
     final selector = AdaptiveSelector();
     const home = NetworkContext(type:'wifi', session:'home', historyKey:'home-router', wifiMhz:5180);
