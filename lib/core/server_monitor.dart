@@ -122,7 +122,8 @@ class ServerMonitor {
     }
   }
   Future<HealthResult> _icmpEndpoint(VpnServer server, int generation, Map<String, Future<int?>> pings) async {
-    final ms = await pings.putIfAbsent(server.host, () => (_ping?.call(server.host) ?? _icmp(server.host, generation)));
+    final hostKey = _hostKey(server.host);
+    final ms = await pings.putIfAbsent(hostKey, () => (_ping?.call(server.host) ?? _icmp(server.host, generation)));
     if (generation != _generation) return const HealthResult(Reachability.paused);
     return ms == null
         ? const HealthResult(Reachability.notMeasured, null, 'ICMP: нет ответа (UDP-узел)')
