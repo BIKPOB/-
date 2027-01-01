@@ -49,4 +49,44 @@ void main() {
     await monitor.sample([for (var i = 0; i < 20; i++) server('$i', 1)], parallel: 8);
     expect(peak, 8);
   });
+  test('TCP sweep never exceeds the hard 32-worker ceiling', () async {
+    var live = 0, peak = 0;
+    final monitor = ServerMonitor(tcpOnly: true, probe: (_) async {
+      live++;
+      if (live > peak) peak = live;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      live--;
+      return const HealthResult(Reachability.reachable, 1);
+    });
+    await monitor.sample([for (var i = 0; i < 100; i++) server('$i', 1)], parallel: 200);
+    expect(peak, 32);
+  });
+
+  test('non-positive parallel override is safely clamped to one worker', () async {
+    var calls = 0;
+    final monitor = ServerMonitor(tcpOnly: true, probe: (_) async {
+      calls++;
+      return const HealthResult(Reachability.reachable, 1);
+    });
+    final result = await monitor.sample([server('one', 1)], parallel: 0);
+    expect(result.length, 1);
+    expect(calls, 1);
+  });
+
+  test('TCP deduplication treats DNS case and trailing dot as the same endpoint', () async {
+    final listening = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    var accepted = 0;
+    final sub = listening.listen((socket) { accepted++; socket.destroy(); });
+    final first = VpnServer.fromJson({...server('first', listening.port).toJson(), 'host':'LOCALHOST'});
+    final second = VpnServer.fromJson({...server('second', listening.port).toJson(), 'host':'localhost.'});
+    final result = await ServerMonitor(tcpOnly:true).sample([first, second],
+      parallel:8, connectTimeout:const Duration(seconds:1));
+    await Future<void>.delayed(const Duration(milliseconds:50));
+    expect(result.length, 2);
+    expect(result.values.every((r)=>r.state==Reachability.reachable), isTrue);
+    expect(accepted, 1);
+    await sub.cancel();
+    await listening.close();
+  });
+
 }
