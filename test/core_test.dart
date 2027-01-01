@@ -68,6 +68,21 @@ void main() {
     expect(calls, 1); expect(result.length, 25); expect(updates.length, 25);
     expect(result.values.every((r) => r.milliseconds == 42 && r.method == 'ICMP'), isTrue);
   });
+  test('UDP ICMP dedup normalizes hostname case and trailing DNS dot', () async {
+    var calls = 0;
+    final monitor = ServerMonitor(tcpOnly:true, icmpForUdp:true,
+      ping: (_) async { calls++; return 31; });
+    VpnServer node(String id, String host) => VpnServer(id:id, name:'', country:'',
+      countryCode:'', host:host, port:1194, transport:'udp', profile:'', source:'test');
+    final results = await monitor.sample([
+      node('a','Example.COM'),
+      node('b','example.com.'),
+      node('c','EXAMPLE.com'),
+    ]);
+    expect(calls,1);
+    expect(results.length,3);
+    expect(results.values.every((r)=>r.milliseconds==31),isTrue);
+  });
   test('cancelled sweep cannot publish or clear a newer sweep', () async {
     final first = Completer<HealthResult>(), second = Completer<HealthResult>();
     var calls = 0;
