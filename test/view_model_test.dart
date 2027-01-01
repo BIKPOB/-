@@ -918,7 +918,7 @@ void main() {
       expect(vm.canDisconnect, isTrue);
       expect(vm.autoStatus, contains('HTTPS подтверждён'));
       expect(vm.learningSamples, 1,
-        reason: 'Actual HTTPS through VPN must teach the model without a speed download');
+        reason: 'A confirmed HTTPS tunnel is a valid binary connection outcome for the selector; absence of a throughput measurement must not fabricate a speed feature or bytes-per-second value');
       expect(vm.learningJournal.single['outcome'], 'usable');
       expect(vm.learningJournal.single['verifiedLatencyMs'], isNull,
         reason: 'A TCP preflight must never be mistaken for HTTPS RTT');

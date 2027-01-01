@@ -93,11 +93,13 @@ void main() {
     expect(model.workedBefore(server, anotherWifi, now:now), isFalse);
     expect(model.workedBefore(server, mobile, now:now), isFalse,
       reason:'Wi-Fi success is not proof of mobile availability');
-    expect(model.experienceScore(server, wifi, now:now),
-      greaterThan(model.experienceScore(server, anotherWifi, now:now)));
-    expect(model.experienceScore(server, anotherWifi, now:now),
-      greaterThan(model.experienceScore(server, mobile, now:now)));
     expect(model.experienceScore(server, wifi, now:now), greaterThan(.5));
+    expect(model.experienceScore(server, wifiReconnect, now:now),
+      closeTo(model.experienceScore(server, wifi, now:now), 1e-12));
+    expect(model.experienceScore(server, anotherWifi, now:now), closeTo(.5, 1e-12),
+      reason:'A success on another Wi-Fi router must not transfer before negative-transfer validation');
+    expect(model.experienceScore(server, mobile, now:now), closeTo(.5, 1e-12),
+      reason:'Wi-Fi evidence must not transfer to mobile');
     model.record(server, wifi, 'preflight_unreachable', now:now); // weak TCP evidence only
     expect(model.workedBefore(server, wifi, now:now), isTrue);
     model.record(server, wifi, 'slow_or_unstable', now:now);

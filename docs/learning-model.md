@@ -85,3 +85,8 @@ Quiet VPN использует локальную адаптивную сист�
 - Koki Horita et al., “A Method for Predicting / Controlling Wireless Network Quality Preserving User Privacy by Federated Learning,” IEICE Transactions on Communications, J107-B(3), 2024. It motivates lightweight privacy-conscious Wi-Fi quality prediction; it is not a VPN endpoint-selection study. https://search.ieice.org/bin/summary.php?abst=j&category=B&id=j107-b_3_190&lang=1&year=2024
 
 These papers support design principles, not a claim that Quiet VPN's current selector has proven performance. The required next step remains chronological offline replay followed by bounded, paired field trials.
+
+
+## Изоляция сетевой истории
+
+Подтверждённая история конкретного профиля учитывается только внутри точного долговременного learning scope: тот же fingerprint Wi-Fi и диапазон либо тот же mobile carrier/SIM/roaming scope. Успех на другом Wi-Fi-роутере или другом операторе не должен повышать experience score до отдельной проверки negative transfer. Межсетевые population priors допустимы только как отдельно ограниченные и измеренные компоненты; они не дают historical-first priority и не создают cooldown.
