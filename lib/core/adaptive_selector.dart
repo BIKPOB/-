@@ -44,8 +44,8 @@ class AdaptiveSelector {
   }
   AdaptiveSelector();
   static const scopeModelLimit = 128;
-  /// A small global model is retained as a weak prior; local models learn only
-  /// from outcomes observed in their durable Wi-Fi/carrier scope.
+  /// Legacy context-free model. Context-aware ranking never consults it;
+  /// scoped models learn only from outcomes in their durable network scope.
   NeuralModel model = NeuralModel();
   final scopeModels = <String, NeuralModel>{};
 
@@ -59,9 +59,8 @@ class AdaptiveSelector {
       scopeModels[scope] = existing;
       return existing;
     }
-    // Do not copy shared weights into the local posterior: that would make
-    // old cross-network evidence a full-strength starting point. The shared
-    // model is blended separately as a small prior during scoring.
+    // Start each scope independently: no pooled weights or cross-network
+    // prior are copied into a newly encountered network model.
     final created = NeuralModel();
     scopeModels[scope] = created;
     if (scopeModels.length > scopeModelLimit) {
@@ -224,8 +223,8 @@ class AdaptiveSelector {
     return false;
   }
 
-  /// Smoothed, decaying success likelihood. A different network contributes
-  /// weaker evidence; a TCP preflight and an interrupted probe contribute none.
+  /// Smoothed, decaying success likelihood from this exact network scope.
+  /// Other scopes, TCP preflight and interrupted probes contribute no evidence.
   double experienceScore(VpnServer server, NetworkContext context, {DateTime? now}) {
     if (context.ambiguous) return .5;
     final clock = (now ?? DateTime.now()).toUtc();
