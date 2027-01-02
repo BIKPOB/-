@@ -323,3 +323,19 @@ Release follow-up:
 3. Preferred design: retain durable per-scope summaries (small sufficient statistics / model checkpoints) separately from the short diagnostic journal, with explicit versioning, integrity checks, migration tests and an opt-in export/import backup. Eviction may discard only reconstructible diagnostic detail, never the only copy of a trained scope model.
 4. Add tests that exceed each configured cap, verify which information survives restart, and prove that resetLearning clears every archive/checkpoint while leaving imported profiles and credentials intact.
 5. The app currently has no user-facing export/import path for learning data. Because Android signing continuity is unresolved, do not use a clean reinstall as a migration strategy.
+
+
+## Dependency and platform audit — 2027-01-02
+
+The official WireGuard installation page currently lists the Windows client as 1.1.1 and the Android app as 1.0.20260315. These are upstream client versions, not evidence that Quiet VPN's bundled/native integration uses the same code or that an update is compatible with this repository.
+
+Before changing an embedded WireGuard/AWG component, record and verify separately for Android and Windows:
+- upstream project and exact commit/tag;
+- artifact URL and SHA-256 (and signature where provided);
+- ABI/architecture and minimum OS/API;
+- licensing and redistribution terms;
+- tunnel startup, handshake, route/DNS behavior, network handover and teardown tests.
+
+For Windows, the official WireGuard project describes WireGuardNT as the driver used by its client. Quiet VPN must not assume that updating the standalone WireGuard application updates its own Wintun/AWG/Xray path. Keep engine identity explicit in diagnostics.
+
+Source checked 2027-01-02: https://www.wireguard.com/install/ (official platform installation matrix). The page lists Windows 1.1.1 and Android 1.0.20260315. This is a dependency-audit observation, not a recommendation to upgrade or a claim of Quiet VPN protocol compatibility.
