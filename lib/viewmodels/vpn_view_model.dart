@@ -1154,7 +1154,7 @@ class VpnViewModel extends ChangeNotifier {
           desirability: (s) {
             final old = _selector.experienceScore(s, context, now:rankingTime);
             // Keep a cold neural model neutral; it must not steer the first searches.
-            final model = _selector.samples >= 3
+            final model = _selector.scopeModelConfidence(context) >= .6
                 ? _selector.score(s, network, null, context:context) : .5;
             final sourceValue = source.estimate(s, context, now:rankingTime).optimistic;
             return .50 * old + .35 * sourceValue + .15 * model;

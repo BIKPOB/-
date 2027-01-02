@@ -216,22 +216,53 @@ void main() {
     expect(restored.scopeModelConfidence(wifi), 1);
   });
 
-  test('contextual outcomes also update only the weak pooled prior', () {
+  test('contextual outcomes train only their exact durable network scopes', () {
     final selector = AdaptiveSelector();
     const wifi = NetworkContext(type:'wifi', session:'home', historyKey:'router-home', wifiMhz:5180);
     const mobile = NetworkContext(type:'mobile', session:'lte-a', operator:'25002');
     expect(selector.model.trainingSamples, 0);
     selector.observe(server, 'wifi', 55, success:true, context:wifi, reward:.9);
-    expect(selector.model.trainingSamples, 1);
+    expect(selector.model.trainingSamples, 0,
+      reason:'Context-aware observations must not enter the cross-network pooled model');
     expect(selector.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
     selector.observe(server, 'mobile', 90, success:false, context:mobile, reward:.1);
-    expect(selector.model.trainingSamples, 2);
+    expect(selector.model.trainingSamples, 0);
     expect(selector.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
     expect(selector.scopeModels[NetworkContext.persistedKey(mobile.sourceLearningScope)]!.trainingSamples, 1);
     final restored = AdaptiveSelector.decode(selector.encode());
-    expect(restored.model.trainingSamples, 2);
+    expect(restored.model.trainingSamples, 0);
     expect(restored.scopeModels[NetworkContext.persistedKey(wifi.sourceLearningScope)]!.trainingSamples, 1);
     expect(restored.scopeModels[NetworkContext.persistedKey(mobile.sourceLearningScope)]!.trainingSamples, 1);
+  });
+
+  test('legacy pooled weights cannot influence context-aware scoring', () {
+    final selector = AdaptiveSelector();
+    const wifi = NetworkContext(type:'wifi', session:'fresh', historyKey:'fresh-router', wifiMhz:5180);
+    final before = selector.score(server, 'wifi', 70, context:wifi);
+    for (var i = 0; i < 50; i++) {
+      selector.observe(server, 'wifi', 70, success:true, reward:.99);
+    }
+    expect(selector.model.trainingSamples, 50);
+    expect(selector.score(server, 'wifi', 70, context:wifi), closeTo(before, 1e-12));
+  });
+
+  test('contextual score cannot be influenced by another Wi-Fi or mobile scope', () {
+    final selector = AdaptiveSelector();
+    const home = NetworkContext(type:'wifi', session:'home', historyKey:'home-router', wifiMhz:5180);
+    const work = NetworkContext(type:'wifi', session:'work', historyKey:'work-router', wifiMhz:5180);
+    const mobile = NetworkContext(type:'mobile', session:'lte', operator:'25002');
+    final baselineHome = selector.score(server, 'wifi', 70, context:home);
+    final baselineWork = selector.score(server, 'wifi', 70, context:work);
+    final baselineMobile = selector.score(server, 'mobile', 70, context:mobile);
+    for (var i = 0; i < 30; i++) {
+      selector.observe(server, 'wifi', 70, success:true, context:home, reward:.95);
+    }
+    expect(selector.score(server, 'wifi', 70, context:home), greaterThan(baselineHome));
+    expect(selector.score(server, 'wifi', 70, context:work), closeTo(baselineWork, 1e-12));
+    expect(selector.score(server, 'mobile', 70, context:mobile), closeTo(baselineMobile, 1e-12));
+    final restored = AdaptiveSelector.decode(selector.encode());
+    expect(restored.score(server, 'wifi', 70, context:work), closeTo(baselineWork, 1e-12));
+    expect(restored.score(server, 'mobile', 70, context:mobile), closeTo(baselineMobile, 1e-12));
   });
 
   test('quality reward ranks measured fast outcomes over measured slow outcomes', () {

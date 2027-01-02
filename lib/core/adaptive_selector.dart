@@ -44,8 +44,8 @@ class AdaptiveSelector {
   }
   AdaptiveSelector();
   static const scopeModelLimit = 128;
-  /// A small global model is retained as a weak prior; local models learn only
-  /// from outcomes observed in their durable Wi-Fi/carrier scope.
+  /// Legacy context-free model. Context-aware ranking never consults it;
+  /// scoped models learn only from outcomes in their durable network scope.
   NeuralModel model = NeuralModel();
   final scopeModels = <String, NeuralModel>{};
 
@@ -59,9 +59,8 @@ class AdaptiveSelector {
       scopeModels[scope] = existing;
       return existing;
     }
-    // Do not copy shared weights into the local posterior: that would make
-    // old cross-network evidence a full-strength starting point. The shared
-    // model is blended separately as a small prior during scoring.
+    // Start each scope independently: no pooled weights or cross-network
+    // prior are copied into a newly encountered network model.
     final created = NeuralModel();
     scopeModels[scope] = created;
     if (scopeModels.length > scopeModelLimit) {
@@ -224,8 +223,8 @@ class AdaptiveSelector {
     return false;
   }
 
-  /// Smoothed, decaying success likelihood. A different network contributes
-  /// weaker evidence; a TCP preflight and an interrupted probe contribute none.
+  /// Smoothed, decaying success likelihood from this exact network scope.
+  /// Other scopes, TCP preflight and interrupted probes contribute no evidence.
   double experienceScore(VpnServer server, NetworkContext context, {DateTime? now}) {
     if (context.ambiguous) return .5;
     final clock = (now ?? DateTime.now()).toUtc();
@@ -376,13 +375,10 @@ class AdaptiveSelector {
     final scope = context == null ? null : _learningScopeId(context);
     final local = scope == null ? null : scopeModels.remove(scope);
     if (local != null) scopeModels[scope!] = local;
-    final sharedPrior = model.predict(vector);
-    // Do not let one result on a newly encountered Wi-Fi/carrier scope make
-    // its local neural model dominate ranking. Retain the old weights, but
-    // ramp their influence from neutral to 85% over five local observations.
-    final localWeight = local == null ? 0.0 : .85 * min(1.0, local.trainingSamples / 5);
-    final learned = (.85 - localWeight) * .5 +
-        localWeight * (local?.predict(vector) ?? .5) + .15 * sharedPrior;
+    // Context-aware ranking is strictly scope-local. The legacy pooled model
+    // is consulted only by context-free callers; it must never transfer Wi-Fi
+    // or carrier outcomes into a different durable learning scope.
+    final learned = context == null ? model.predict(vector) : (local?.predict(vector) ?? .5);
     final h = history[key(s, context?.environmentKey ?? network)] ?? const [0, 0];
     final historyRatio = (h[0] + 1) / (h[1] + 2);
     return .65 * learned + .25 * historyRatio + .1 * latencyTerm;
@@ -392,13 +388,11 @@ class AdaptiveSelector {
   void observe(VpnServer s, String network, int? latency, {required bool success, NetworkContext? context, double? reward}) {
     final target = (reward ?? (success ? 1 : 0)).clamp(0, 1).toDouble();
     final vector = _vector(s, network, latency, context: context);
-    // Keep a deliberately weak pooled prior across network scopes. Its
-    // influence in score() is capped at 15%; each Wi-Fi band/carrier still
-    // learns its own posterior independently below. Without this update the
-    // shared prior remains at random initialization for all contextual samples.
-    model.train(vector, target, steps: 1, rate: .02);
     if (context == null) {
-      // Legacy context-free observations already contributed to the pooled prior.
+      // Context-free calls are retained for legacy compatibility only. All
+      // platform search paths should provide NetworkContext and use a local
+      // model, so no cross-network pooled training can affect normal ranking.
+      model.train(vector, target, steps: 1, rate: .02);
     } else {
       _modelFor(context).train(vector, target);
     }

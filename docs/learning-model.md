@@ -7,12 +7,12 @@ Quiet VPN использует локальную адаптивную сист�
 Решение строится из нескольких независимых сигналов:
 
 1. **История конкретного профиля.** Недавний подтверждённый VPN-туннель, свежий отказ на этой же сети и история повторных подключений.
-2. **Надёжность источника.** Локальная Beta(2,2)-сглаженная оценка с UCB-подобной исследовательской надбавкой. Это эвристический приоритет, не калиброванная вероятность.
+2. **Надёжность источника.** Локальная Beta(2,2)-сглаженная оценка с UCB-подобной исследовательской надбавкой. Это эвристический приоритет, не калиброванная вероятность. Она привязана к точному learning scope; старые pooled Wi-Fi агрегаты без router/band identity декодируются для совместимости, но не используются как prior.
 3. **Прогноз скорости.** Используются только повторные замеры через полный системный VPN на точном сетевом окружении. TCP/HTTPS через прокси не превращается в прогноз скорости туннеля.
 4. **Нейросетевой скоринг.** Компактная модель оценивает свойства профиля и контекст сети. Холодная модель не должна определять первые попытки.
 5. **FeatureStats.** Отдельная статистика свойств SNI/security/transport/port/domain/subnet/source с затуханием и ограниченным весом. TCP-предпроверка обучает только свойства адреса/домена, а не SNI или протокол.
 
-Итоговый AdaptiveSelector.score() — составной ранжирующий балл, а не вероятность подключения: 65% нейросетевого компонента, 25% истории, 10% измеренной задержки. До получения достаточных данных нейросетевой компонент остаётся близким к нейтральному.
+Итоговый AdaptiveSelector.score() — составной ранжирующий балл, а не вероятность подключения: текущая реализация использует эвристические веса 65% scope-local нейросетевого компонента, 25% истории точного окружения и 10% измеренной задержки. Быстрый поиск дополнительно использует отдельную эвристику 50% истории профиля, 35% надёжности источника и 15% нейросетевого компонента. Эти веса не являются научно оптимизированными или валидированными; их нельзя считать вероятностями. Быстрый поиск допускает нейросетевой вклад только после достаточного числа наблюдений в текущем scope (не глобального числа наблюдений из других сетей). Веса должны быть заменены/подтверждены по chronological replay и парным испытаниям.
 
 ## Архитектура нейросети
 
@@ -32,7 +32,7 @@ Quiet VPN использует локальную адаптивную сист�
 
 Повторное подключение в той же области обучения сохраняет историю, даже если изменился краткоживущий session ID. Разные сети и мобильные операторы не получают высший приоритет только потому, что профиль однажды работал где-то ещё.
 
-Дополнительно есть общая модель-приор. Каждый подтверждённый исход обучает её очень медленно (один шаг с rate 0,02); её вклад в нейросетевую часть скоринга ограничен 15%. Локальная модель может постепенно получить до 85% этого компонента по мере накопления пяти локальных наблюдений. Это намеренно слабый перенос, но он всё ещё способен дать отрицательный перенос; его вес должен проверяться по отдельным сетям.
+Контекстные исходы Wi-Fi и mobile обучают только модель своего долговременного learning scope. В контекстном пути скоринга общая модель не используется: успешные наблюдения другой Wi-Fi сети или оператора не повышают оценку текущего scope. Контекстно-неопределённые legacy-вызовы сохраняют отдельную совместимость со старой pooled-моделью, но платформенный поиск обязан передавать NetworkContext. Межсетевой prior может быть возвращён только отдельным изменением после chronological replay и проверки negative transfer на отложенных сетевых scope.
 
 Лимиты хранения: до 128 локальных нейросетевых scope-моделей, до 128 областей FeatureStats и до 4 096 записей надёжности источников. Это bounded LRU, а не бессрочный архив. При превышении лимита самые старые области могут быть вытеснены. Декодирование избыточного хранилища сохраняет самые свежие LRU-записи вместо сброса всего набора.
 
@@ -62,7 +62,7 @@ Quiet VPN использует локальную адаптивную сист�
 - change detection (например, CUSUM) — будущий механизм локализации резкой смены сетевого режима;
 - privacy-preserving/federated learning — минимизация данных и хранение локального обучения.
 
-Текущая реализация пока **не** является полноценным contextual bandit: нет формального posterior/регрет-гарантий и явного CUSUM/change detector. UCB-подобная надбавка и слабый общий prior — эвристики. Offline replay и парные canary-измерения по времени/сети ещё должны подтвердить, что новый порядок лучше прежнего.
+Текущая реализация пока **не** является полноценным contextual bandit: нет формального posterior/регрет-гарантий и явного CUSUM/change detector. UCB-подобная надбавка — эвристика; общий prior отключён в context-aware пути. Offline replay и парные canary-измерения по времени/сети ещё должны подтвердить, что новый порядок лучше прежнего.
 
 Перед релизом следует измерить отдельно по платформе и scope: успех первого кандидата, число попыток до полного туннеля, время до подтверждения (median/P90/P95), ложные исключения, goodput/стабильность, число проб и расход трафика, калибровку оценок. Offline replay не знает контрфактический результат серверов, которые не пробовали; затем нужны ограниченные испытания на одной сети и в одном временном окне. Не следует прерывать работающий туннель ради исследования.
 
@@ -80,7 +80,7 @@ Quiet VPN использует локальную адаптивную сист�
 ## Primary research references
 
 - Qingyun Wu, Naveen Iyer, Hongning Wang, “Learning Contextual Bandits in a Non-Stationary Environment,” SIGIR 2018. It motivates detecting changes in reward regimes rather than trusting stale server history indefinitely. DOI: https://doi.org/10.1145/3209978.3210051
-- Mingwei Deng, Ville Kyrki, Dominik Baumann, “Transfer Learning in Latent Contextual Bandits with Covariate Shift Through Causal Transportability,” CLeaR 2025, PMLR 275:731–756. It demonstrates the risk of negative transfer when environments differ; the current 15% pooled prior is only a conservative heuristic, not the paper's causal transport algorithm. https://proceedings.mlr.press/v275/deng25a.html
+- Mingwei Deng, Ville Kyrki, Dominik Baumann, “Transfer Learning in Latent Contextual Bandits with Covariate Shift Through Causal Transportability,” CLeaR 2025, PMLR 275:731–756. It demonstrates the risk of negative transfer when environments differ; the former 15% pooled prior was removed from context-aware ranking because its transferability was not established; the paper is not implemented as a causal transport algorithm. https://proceedings.mlr.press/v275/deng25a.html
 - Hai Anh Tran et al., “QoE-Based Server Selection for Content Distribution Networks,” IEEE Transactions on Computers, 63(11), 2014, DOI: https://doi.org/10.1109/TC.2013.33. It motivates sequential selection using user-perceived quality rather than fastest/closest/round-robin alone; CDN results are not direct evidence of VPN performance.
 - Koki Horita et al., “A Method for Predicting / Controlling Wireless Network Quality Preserving User Privacy by Federated Learning,” IEICE Transactions on Communications, J107-B(3), 2024. It motivates lightweight privacy-conscious Wi-Fi quality prediction; it is not a VPN endpoint-selection study. https://search.ieice.org/bin/summary.php?abst=j&category=B&id=j107-b_3_190&lang=1&year=2024
 
